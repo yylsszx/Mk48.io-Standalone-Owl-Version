@@ -6,7 +6,7 @@ use common::death_reason::DeathReason;
 use common::protocol::Hint;
 use glam::Vec2;
 use std::fmt::Debug;
-use std::time::Instant;
+use instant::Instant;
 
 /// A player's view into the world.
 #[allow(dead_code)]

@@ -1,0 +1,71 @@
+name: Standalone Build
+
+on:
+  push:
+    branches: [standalone]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust nightly-2022-08-14
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly-2022-08-14 --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup target add wasm32-unknown-unknown
+          rustc --version
+
+      - name: Cargo check (native — server lib, game_server, standalone)
+        run: |
+          (cd engine && cargo check -p game_server -p standalone)
+          (cd server && cargo check)
+
+      - name: Cargo check (wasm32 — standalone sim)
+        run: (cd engine && cargo check -p standalone --target wasm32-unknown-unknown)
+
+      - name: Install wasm-bindgen-cli 0.2.83
+        run: |
+          curl -sL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.83/wasm-bindgen-cli-0.2.83-x86_64-unknown-linux-musl.tar.gz | tar xz
+          sudo mv wasm-bindgen-cli-0.2.83-x86_64-unknown-linux-musl/wasm-bindgen /usr/local/bin/
+          wasm-bindgen --version
+
+      - name: Build standalone simulation (wasm32)
+        run: |
+          (cd engine && cargo build -p standalone --release --target wasm32-unknown-unknown)
+          wasm-bindgen --target web --out-dir ../client/standalone --out-name standalone engine/target/wasm32-unknown-unknown/release/standalone.wasm
+          ls -la client/standalone/
+
+      - name: Install trunk 0.15.0
+        run: |
+          (curl -sL https://github.com/trunk-rs/trunk/releases/download/v0.15.0/trunk-x86_64-unknown-linux-gnu.tar.gz | tar xz \
+            && sudo mv trunk /usr/local/bin/) \
+          || cargo install trunk --version 0.15.0 --locked
+          trunk --version
+
+      - name: Build client
+        working-directory: client
+        run: trunk build --release
+
+      - name: Verify dist
+        run: |
+          ls -la client/dist/
+          test -f client/dist/index.html
+          test -f client/dist/standalone.js
+          test -f client/dist/standalone_bg.wasm
+          test -f client/dist/standalone-socket.js
+          test -f client/dist/client_bg.wasm
+
+      - name: Upload client dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-dist
+          path: client/dist/
+          if-no-files-found: error

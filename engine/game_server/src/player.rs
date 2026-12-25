@@ -3,20 +3,25 @@
 
 use crate::client::PlayerClientData;
 use crate::game_service::GameArenaService;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::invitation::InvitationRepo;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::metric::MetricRepo;
 use crate::team::{PlayerTeamData, TeamRepo};
 use crate::util::diff_large_n;
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use core_protocol::dto::{InvitationDto, PlayerDto};
-use core_protocol::id::{PlayerId, TeamId};
+use core_protocol::id::PlayerId;
+use core_protocol::id::TeamId;
 use core_protocol::name::PlayerAlias;
+#[cfg(not(target_arch = "wasm32"))]
 use core_protocol::rpc::{PlayerRequest, PlayerUpdate};
+use instant::Instant;
 use std::collections::HashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Players of an arena.
 pub struct PlayerRepo<G: GameArenaService> {
@@ -91,7 +96,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Inserts a player (it is not mandatory to insert this way).
-    pub(crate) fn insert(&mut self, player_id: PlayerId, player: Arc<PlayerTuple<G>>) {
+    pub fn insert(&mut self, player_id: PlayerId, player: Arc<PlayerTuple<G>>) {
         #[cfg(debug_assertions)]
         {
             if let Some(existing) = self.players.get(&player_id) {
@@ -102,6 +107,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Removes a player, performing mandatory cleanup steps.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget(
         &mut self,
         player_id: PlayerId,
@@ -118,6 +124,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
         self.players.remove(&player_id);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn report_player(
         &mut self,
         req_player_id: PlayerId,
@@ -152,6 +159,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Handles an arbitrary [`PlayerRequest`].
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn handle_player_request(
         &mut self,
         req_player_id: PlayerId,
@@ -166,6 +174,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Updates cache of whether players are alive, tallying metrics in the process.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn update_is_alive_and_team_id(
         &self,
         service: &mut G,
@@ -216,6 +225,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Computes current set of player dtos, and number of real players (total and live).
+    #[cfg(not(target_arch = "wasm32"))]
     fn compute(&self, teams: &TeamRepo<G>) -> (Vec<PlayerDto>, usize, usize) {
         let mut real_players = 0;
         let mut real_players_live = 0;
@@ -252,6 +262,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Gets initializer for new client.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn initializer(&self) -> PlayerUpdate {
         PlayerUpdate::Updated {
             added: Arc::clone(&self.previous),
@@ -261,6 +272,7 @@ impl<G: GameArenaService> PlayerRepo<G> {
     }
 
     /// Computes a diff, and updates cached dtos.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn delta(
         &mut self,
         teams: &TeamRepo<G>,

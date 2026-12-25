@@ -19,7 +19,8 @@ use std::ops::{Add, Mul, RangeInclusive, Sub};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use instant::Instant;
+use std::time::Duration;
 
 // Scale of terrain aka meters per pixel.
 pub const SCALE: f32 = 25.0;

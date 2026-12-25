@@ -11,7 +11,15 @@ use core_protocol::dto::TeamDto;
 use core_protocol::id::{PlayerId, TeamId};
 use core_protocol::name::TeamName;
 use core_protocol::rpc::{TeamRequest, TeamUpdate};
+#[cfg(not(target_arch = "wasm32"))]
 use server_util::generate_id::generate_id;
+#[cfg(target_arch = "wasm32")]
+fn generate_id() -> u32 {
+    // Standalone/wasm builds never create teams in practice; a simple counter suffices.
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::marker::PhantomData;

@@ -1,0 +1,30 @@
+[package]
+name = "standalone"
+version = "0.1.0"
+edition = "2021"
+authors = ["yylsszx"]
+license = "AGPL-3.0-or-later"
+description = "Single-player mk48: the full game simulation compiled to run in the browser."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bincode = "1.3.3"
+common = { path = "../../common" }
+common_util = { path = "../common_util" }
+core_protocol = { path = "../core_protocol" }
+game_server = { path = "../game_server" }
+instant = { version = "0.1" }
+log = "0.4"
+serde = "1.0"
+server = { path = "../../server" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = [ "js" ] }
+instant = { version = "0.1", features = [ "wasm-bindgen" ] }
+# Must match the wasm-bindgen-cli version used in CI (see .github/workflows/standalone.yml).
+wasm-bindgen = { version = "=0.2.83" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+server_util = { path = "../server_util" }

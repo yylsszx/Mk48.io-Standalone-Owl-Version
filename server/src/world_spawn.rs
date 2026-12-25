@@ -15,7 +15,7 @@ use common_util::range::gen_radius;
 use glam::Vec2;
 use log::{info, warn};
 use rand::{thread_rng, Rng};
-use std::time::Instant;
+use instant::Instant;
 
 impl World {
     /// Target square meters of world per square meter of player vision.

@@ -28,6 +28,12 @@
     <link data-trunk rel="copy-file" href="logo-712.png"/>
     <link data-trunk rel="copy-file" href="manifest.json"/>
     <link data-trunk rel="copy-file" href="sitemap.xml"/>
+    <!-- Standalone (single-player) simulation + in-page websocket shim. The two standalone.* files
+         are built from engine/standalone by CI before the client is bundled. -->
+    <link data-trunk rel="copy-file" href="standalone/standalone-socket.js"/>
+    <link data-trunk rel="copy-file" href="standalone/standalone.js"/>
+    <link data-trunk rel="copy-file" href="standalone/standalone_bg.wasm"/>
+    <script src="/standalone-socket.js"></script>
 </head>
 <body style="background-color: #003474;">
 

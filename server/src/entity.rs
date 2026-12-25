@@ -21,7 +21,7 @@ use game_server::player::{PlayerData, PlayerTuple};
 use glam::Vec2;
 use std::ptr;
 use std::sync::Arc;
-use std::time::Instant;
+use instant::Instant;
 
 /// A game object, such as a boat, weapon, or obstacle.
 /// Lots of effort is made to keep this only 32 bytes, to improve cache locality.

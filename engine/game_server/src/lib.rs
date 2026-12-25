@@ -15,27 +15,58 @@
 #![feature(result_into_ok_or_err)]
 #![feature(result_option_inspect)]
 
-pub mod admin;
+// Modules available on all targets (native + wasm32 for the standalone/single-player build).
 pub mod bot;
-pub mod chat;
-pub mod client;
-pub mod context;
-pub mod context_service;
-pub mod entry_point;
 pub mod game_service;
-pub mod infrastructure;
-pub mod invitation;
-pub mod leaderboard;
-pub mod liveboard;
-pub mod metric;
 pub mod ordered_set;
 pub mod player;
-pub mod status;
-pub mod team;
 #[macro_use]
 pub mod util;
+
+pub mod team;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "client.rs"]
+pub mod client;
+#[cfg(target_arch = "wasm32")]
+#[path = "client_wasm.rs"]
+pub mod client;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "context.rs"]
+pub mod context;
+#[cfg(target_arch = "wasm32")]
+#[path = "context_wasm.rs"]
+pub mod context;
+
+// Native-only modules (actix/tokio/db/fs-backed).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod admin;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod chat;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod context_service;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod discord;
-pub(crate) mod log;
-pub(crate) mod options;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod entry_point;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod infrastructure;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod invitation;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod leaderboard;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod liveboard;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod metric;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod options;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod status;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod static_files;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod system;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod log;

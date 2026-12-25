@@ -4,14 +4,55 @@ version = "0.1.0"
 edition = "2018"
 authors = ["Softbear, Inc."]
 license = "AGPL-3.0-or-later"
+description = "Mk48 game world and simulation (lib) + native multiplayer server (bin)."
+
+[lib]
+name = "server"
+path = "src/lib.rs"
+
+# Dependencies shared by the native server binary and the wasm32 standalone/single-player build.
+[dependencies]
+arrayvec = { version = "0.7", features = [ "serde" ] }
+atomic_refcell = "0.1"
+bitvec = "1.0.0"
+common = { path = "../common", version = "0.1" }
+common_util = { path = "../engine/common_util", features = [ "rand" ] }
+core_protocol = { path = "../engine/core_protocol" }
+game_server = { path = "../engine/game_server" }
+glam = { version = "0.18", features = [ "serde" ] }
+idalloc = "0.1"
+instant = { version = "0.1" }
+lazy_static = "1"
+log = { version = "0.4", features = [ "release_max_level_info" ] }
+noise = { version = "0.7", default-features = false }
+rand = "0.8"
+ringbuffer = "0.8"
+serde = "1.0"
+serde_bytes = "0.11"
+serde_json = "1.0"
+
+# Native-only dependencies (multiplayer server binary).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+common = { path = "../common", version = "0.1", features = [ "server" ] }
+env_logger = "0.9"
+minicdn = "0.1"
+rustrict = { version = "0", features = [ "customize" ], default-features = false }
+tokio = "1"
+
+# wasm-only (browser) dependencies.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = [ "js" ] }
+instant = { version = "0.1", features = [ "wasm-bindgen" ] }
+
+[dev-dependencies]
+image = { version = "0.24", features = [ "png" ], default-features = false }
+imageproc = "0.23.0"
+server_util = { path = "../engine/server_util" }
 
 [profile.release]
 debug = true
 #lto = true
 #codegen-units=1
-
-#[profile.release.package.game_server]
-#debug = true
 
 [profile.release.package."*"]
 debug = false
@@ -31,32 +72,3 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.miniz_oxide]
 opt-level = 3
-
-[dependencies]
-glam = { version = "0.18", features = ["serde"] }
-serde = "1.0"
-serde_json = "1.0"
-serde_bytes = "0.11"
-atomic_refcell = "0.1"
-arrayvec = {version = "0.7", features = [ "serde" ] }
-rand = "0.8"
-idalloc = "0.1"
-noise = { version = "0.7", default-features = false }
-common = {path="../common", version="0.1", features=["server"]}
-common_util = {path="../engine/common_util", features=["rand"]}
-game_server = {path="../engine/game_server"}
-core_protocol = {path="../engine/core_protocol"}
-server_util = {path="../engine/server_util"}
-maybe_parallel_iterator = {version = "0.10.0", features = []}
-ringbuffer = "0.8"
-log = {version = "0.4", features = [ "release_max_level_info" ] }
-env_logger = "0.9"
-lazy_static = "1"
-rustrict = {version = "0", features=["customize"], default-features=false}
-bitvec = "1.0.0"
-minicdn = "0.1"
-tokio = "1"
-
-[dev-dependencies]
-image = { version = "0.24", features = [ "png" ], default-features=false }
-imageproc = "0.23.0"

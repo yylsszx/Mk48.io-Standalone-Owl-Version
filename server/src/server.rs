@@ -174,7 +174,10 @@ impl GameArenaService for Server {
         // Needs to be called before clients receive updates, but after World::update.
         self.world.terrain.pre_update();
 
-        if self.counter.every(Ticks::from_whole_secs(60)) {
+        // Playtime telemetry is native-only (writes playtime.json via tokio) and only runs in
+        // hosted arenas (the headless trainer drives an empty player context).
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.counter.every(Ticks::from_whole_secs(60)) && context.players.len() > 0 {
             use std::collections::{BTreeMap, HashMap};
             use std::fs::OpenOptions;
             use std::io::{Read, Seek, Write};
