@@ -185,7 +185,10 @@ impl AiPilot {
             if contact.id() == own.id() {
                 continue;
             }
-            let Some(entity_type) = contact.entity_type() else { continue };
+            let entity_type = match contact.entity_type() {
+                Some(entity_type) => entity_type,
+                None => continue,
+            };
             let contact_data = entity_type.data();
             let delta = contact.transform().position - own_position;
             let dist_sq = delta.length_squared();
@@ -583,7 +586,10 @@ fn best_firing_solution_client(
     let mut best = None;
     let reloads = own.reloads();
     for enemy in enemies {
-        let Some(enemy_type) = enemy.entity_type() else { continue };
+        let enemy_type = match enemy.entity_type() {
+            Some(enemy_type) => enemy_type,
+            None => continue,
+        };
         let enemy_data = enemy_type.data();
         for (i, armament) in data.armaments.iter().enumerate() {
             if !reloads.get(i).copied().unwrap_or(false) {
@@ -654,7 +660,7 @@ fn best_firing_solution_client(
 // --- JS bridge (ai-bridge.js) ---
 
 fn bridge() -> Option<js_sys::Object> {
-    use wasm_bindgen::JsCast;
+    use wasm_bindgen::{JsCast, JsValue};
     let window = web_sys::window()?;
     let value = js_sys::Reflect::get(&window.into(), &js_sys::JsString::from("__mk48Ai")).ok()?;
     value.dyn_into::<js_sys::Object>().ok()
@@ -675,7 +681,7 @@ fn bridge_mode() -> Option<PilotMode> {
 
 /// Takes the latest decision letter from the bridge, if one is ready.
 fn bridge_take_decision() -> Option<String> {
-    use wasm_bindgen::JsCast;
+    use wasm_bindgen::{JsCast, JsValue};
     let bridge = bridge()?;
     let take = js_sys::Reflect::get(&bridge, &js_sys::JsString::from("take")).ok()?;
     let take = take.dyn_into::<js_sys::Function>().ok()?;
@@ -685,8 +691,11 @@ fn bridge_take_decision() -> Option<String> {
 
 /// Asks the bridge for a new decision (asynchronous; the result arrives via take()).
 fn bridge_request_decision(prompt: &str, local_model: bool) {
-    use wasm_bindgen::JsCast;
-    let Some(bridge) = bridge() else { return };
+    use wasm_bindgen::{JsCast, JsValue};
+    let bridge = match bridge() {
+        Some(bridge) => bridge,
+        None => return,
+    };
     let Ok(request) = js_sys::Reflect::get(&bridge, &js_sys::JsString::from("request")) else {
         return;
     };
@@ -696,6 +705,6 @@ fn bridge_request_decision(prompt: &str, local_model: bool) {
     let _ = request.call2(
         &bridge,
         &js_sys::JsString::from(prompt).into(),
-        &js_sys::JsValue::from_bool(local_model),
+        &JsValue::from_bool(local_model),
     );
 }
