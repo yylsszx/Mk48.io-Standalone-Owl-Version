@@ -450,19 +450,38 @@ impl AiPilot {
                 }
             }
             Intent::OpenWater => {
-                // Steer away from close terrain rays (and the world border).
-                let mut steer = own_position / own_position.length().max(1.0) * -0.5;
+                // Decisively steer away from the NEAREST land ray; when surrounded (e.g.
+                // beached), a summed repulsion vector cancels out and the ship never escapes.
+                let mut closest = (f32::MAX, Vec2::ZERO);
                 for (i, dist) in terrain_dist.iter().enumerate() {
-                    let direction = Angle::from_radians(
-                        i as f32 * (std::f32::consts::TAU / obs::TERRAIN_RAYS as f32),
-                    )
-                    .to_vec();
-                    steer -= direction / (1.0 + *dist);
+                    if *dist < closest.0 {
+                        let direction = Angle::from_radians(
+                            i as f32 * (std::f32::consts::TAU / obs::TERRAIN_RAYS as f32),
+                        )
+                        .to_vec();
+                        closest = (*dist, direction);
+                    }
                 }
-                if steer.length_squared() > 1e-6 {
-                    self.heading_target = Angle::from(steer);
+                let border_distance = (context.state.game.world_radius
+                    - own_position.length())
+                    .max(0.0);
+                if closest.0 < 4.0 {
+                    // Away from the nearest land, plus away from the border if it's close.
+                    let mut steer = -closest.1;
+                    if border_distance < 400.0 {
+                        steer -= own_position / own_position.length().max(1.0);
+                    }
+                    if steer.length_squared() > 1e-6 {
+                        self.heading_target = Angle::from(steer);
+                    }
+                    self.velocity_fraction = 1.0;
+                } else if border_distance < 400.0 {
+                    // Open water near the border: head back toward the fight.
+                    self.heading_target = Angle::from(-own_position);
+                    self.velocity_fraction = 0.9;
+                } else {
+                    self.velocity_fraction = 0.8;
                 }
-                self.velocity_fraction = 0.9;
             }
             Intent::Collect => {
                 if let Some(delta) = nearest_coin {
