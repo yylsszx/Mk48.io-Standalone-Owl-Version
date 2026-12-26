@@ -285,30 +285,38 @@ impl AiPilot {
             PilotMode::Script => {
                 // The editable script (AI panel) decides: a letter intent like the LLM, or a
                 // direct {steerToBearing, throttle, fire} object for full control.
+                //
+                // Empty decisions (script errors / not-yet-run) must NOT reset the request
+                // cycle, or the pilot would never ask the script again.
                 if let Some(result) = bridge_take_decision() {
-                    match parse_script_result(&result) {
-                        Some(ScriptAction::Intent(intent)) => {
-                            self.intent = Some(intent);
-                        }
-                        Some(ScriptAction::Steer {
-                            bearing_deg,
-                            throttle,
-                            fire,
-                            submerge,
-                        }) => {
-                            self.heading_target = Angle::from_degrees(bearing_deg);
-                            self.velocity_fraction = throttle.clamp(0.0, 1.0);
-                            if let Some(submerge) = submerge {
-                                if data.sub_kind == EntitySubKind::Submarine {
-                                    self.submerge = submerge;
-                                }
+                    let result = result.trim();
+                    if !result.is_empty() {
+                        match parse_script_result(result) {
+                            Some(ScriptAction::Intent(intent)) => {
+                                self.intent = Some(intent);
                             }
-                            self.send_control(&own, data, fire, None, context);
+                            Some(ScriptAction::Steer {
+                                bearing_deg,
+                                throttle,
+                                fire,
+                                submerge,
+                            }) => {
+                                self.heading_target = Angle::from_degrees(bearing_deg);
+                                self.velocity_fraction = throttle.clamp(0.0, 1.0);
+                                if let Some(submerge) = submerge {
+                                    if data.sub_kind == EntitySubKind::Submarine {
+                                        self.submerge = submerge;
+                                    }
+                                }
+                                self.send_control(&own, data, fire, None, context);
+                            }
+                            None => {}
                         }
-                        None => {}
+                        self.decision_cooldown = Self::NN_DECISION_PERIOD;
                     }
-                    self.decision_cooldown = Self::NN_DECISION_PERIOD;
-                } else if self.decision_cooldown <= 0.0 {
+                }
+
+                if self.decision_cooldown <= 0.0 {
                     self.decision_cooldown = Self::NN_DECISION_PERIOD;
                     let obs_json = self.situation_json(
                         &own,
