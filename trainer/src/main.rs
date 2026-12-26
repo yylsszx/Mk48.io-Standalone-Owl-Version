@@ -94,7 +94,7 @@ fn main() {
 
         // Rank (best first) and report.
         let mut order: Vec<usize> = (0..population_size).collect();
-        order.sort_by(|a, b| fitness[b].partial_cmp(&fitness[a]).unwrap());
+        order.sort_by(|a, b| fitness[*b].partial_cmp(&fitness[*a]).unwrap());
         let best = fitness[order[0]];
         let mean: f32 = fitness.iter().sum::<f32>() / population_size as f32;
         best_ever = best_ever.max(best);
