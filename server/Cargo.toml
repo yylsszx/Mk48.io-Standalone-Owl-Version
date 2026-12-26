@@ -21,7 +21,7 @@ core_protocol = { path = "../engine/core_protocol" }
 game_server = { path = "../engine/game_server" }
 glam = { version = "0.18", features = [ "serde" ] }
 idalloc = "0.1"
-instant = { version = "0.1" }
+instant = { version = "=0.1.12" }
 lazy_static = "1"
 log = { version = "0.4", features = [ "release_max_level_info" ] }
 noise = { version = "0.7", default-features = false }
@@ -42,7 +42,7 @@ tokio = "1"
 # wasm-only (browser) dependencies.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = [ "js" ] }
-instant = { version = "0.1", features = [ "wasm-bindgen" ] }
+instant = { version = "=0.1.12", features = [ "wasm-bindgen" ] }
 
 [dev-dependencies]
 image = { version = "0.24", features = [ "png" ], default-features = false }
