@@ -358,7 +358,7 @@ impl NnBrain {
         let fire = if wants_fire {
             closest_enemy
                 .as_ref()
-                .and_then(|(_, enemy)| best_firing_solution(&own, data, enemy))
+                .and_then(|(enemy, _)| best_firing_solution(&own, data, enemy))
                 .map(|(armament_index, _, _)| Fire { armament_index })
         } else {
             None
@@ -366,7 +366,7 @@ impl NnBrain {
 
         let aim_target = closest_enemy
             .as_ref()
-            .map(|(_, enemy)| enemy.transform().position);
+            .map(|(enemy, _)| enemy.transform().position);
 
         BotAction::Some(Command::Control(Control {
             guidance: Some(Guidance {
