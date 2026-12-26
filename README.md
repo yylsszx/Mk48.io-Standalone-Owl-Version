@@ -1,82 +1,66 @@
-# Mk48.io Game
+# Mk48.io — Standalone Owl Edition
 
-[![Build](https://github.com/SoftbearStudios/mk48/actions/workflows/build.yml/badge.svg)](https://github.com/SoftbearStudios/mk48/actions/workflows/build.yml)
-<a href='https://discord.gg/YMheuFQWTX'>
-  <img src='https://img.shields.io/badge/Mk48.io-%23announcements-blue.svg' alt='Mk48.io Discord' />
-</a>
+An extensively modified fork of [Mk48.io](https://mk48.io) (© Softbear, Inc., AGPL-3.0-or-later)
+rebuilt as a **fully offline single-player game** with **neural-network ship AI**.
 
-![Logo](/client/logo-712.png)
+## What makes this fork different
 
-[Mk48.io](https://mk48.io) is an online multiplayer naval combat game, in which you take command of a ship and sail your way to victory. Watch out for torpedoes!
+| | Upstream mk48.io | This fork |
+|---|---|---|
+| Game server | Native Rust binary + websockets | **Runs inside your browser** (compiled to wasm) |
+| Enemy AI | Heuristic | **Independent, self-improving neural networks** |
+| Your ship | Manual | Manual, **RL network**, **LLM**, or **local open-source model** |
+| Network | Required | None — everything is local |
 
-- [Ship Suggestions](https://github.com/SoftbearStudios/mk48/discussions/132)
+## Architecture
+
+- `engine/standalone/` — the whole game simulation (the original server code, now
+  wasm-compatible) driven by a thin local harness that speaks the exact same bincode
+  protocol as the multiplayer server. The unmodified game client connects to it through an
+  in-page WebSocket shim (`client/standalone/standalone-socket.js`), so protocol fidelity is
+  byte-for-byte.
+- `rl/` — a dependency-light MLP toolkit (policies, shared observation/action encoding,
+  per-agent online hill-climbing).
+- `server/src/bot_nn.rs` — every enemy ship gets its own `NnBrain`: a policy network
+  initialized from the embedded pre-trained population (`rl/checkpoints/best.bincode`) with a
+  per-ship perturbation, which keeps learning from its own episodes while you play.
+  The classic mk48 heuristic AI remains available at runtime (`bot_nn::set_bot_mode`).
+- `client/src/ai_pilot.rs` + `client/standalone/ai-bridge.js` — four pilot modes for your own
+  ship: manual (default), RL network, LLM (any OpenAI-compatible endpoint), and local model
+  (SmolLM2-135M-Instruct via transformers.js, downloaded on demand).
+- `trainer/` — headless self-play trainer (population evolution, fitness from in-game
+  rewards, baseline evaluation vs the classic AI). CI: `.github/workflows/train.yml`.
 
 ## Building
 
-### Tools
+Standalone client + in-browser simulation (what CI builds and deploys):
 
-0. Install `rustup` ([see instructions here](https://rustup.rs/))
-1. Install Rust Nightly (`rustup override set nightly-2022-08-14`)
-2. Add WebAssembly target (`rustup target add wasm32-unknown-unknown`)
-3. Install `trunk` (`cargo install --locked trunk`, install `gcc` first if it complains about missing `cc`)
-4. Optionally, install the `make` command
+```sh
+rustup default nightly-2022-08-14
+rustup target add wasm32-unknown-unknown
+(cd engine && cargo build -p standalone --release --target wasm32-unknown-unknown)
+wasm-bindgen --target web --out-dir client/standalone --out-name standalone \
+  engine/target/wasm32-unknown-unknown/release/standalone.wasm
+(cd client && trunk build --release)
+```
 
-You may use any version of Rust that works, but only `nightly-2022-08-14` is known
-to be compatible.
+Native multiplayer server (unchanged from upstream, needs `client/dist/`):
 
-### Client
+```sh
+(cd server && cargo run --release)
+```
 
-0. Enter `/client`
-1. `make` or, equivalently, `trunk build --release`
-2. Deploy the server to host the client
+Training:
 
-### Server
+```sh
+(cd trainer && cargo run --release -- --minutes 25 --out ../rl/checkpoints/best.bincode)
+```
 
-0. Enter `/server`
-1. `make` to build and run a test server
-2. Navigate to `localhost:8081` (or whatever port is printed in the console)
+## Credits
 
-## Developing
+- Upstream game: [SoftbearStudios/mk48](https://github.com/SoftbearStudios/mk48) (AGPL-3.0-or-later)
+- Base fork: [Owly1Kenobi/Mk48.io-Standalone-Owl-Version](https://github.com/Owly1Kenobi/Mk48.io-Standalone-Owl-Version)
+- Local model: [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) (Apache-2.0), ONNX export by onnx-community
 
-If you follow the *Building* steps, you have a fully functioning game (could be used to host a private server). If your goal
-is to modify the game, you may want to read more :)
-
-### Entity data
-
-Entities (ships, weapons, aircraft, collectibles, obstacles, decoys, etc.) are defined at the bottom of
-`common/src/entity/_type.rs`.
-
-### Entity textures
-
-Each entity type must be accompanied by a texture of the same name in the spritesheet, which comes with the
-repository. If entity textures need to be changed, see instructions in the `sprite_sheet_packer` directory.
-
-### Engine
-
-Both client and server rely on our custom game engine (which is present in the `engine` directory).
-
-#### Admin interface (optional)
-One notable feature of the engine is an (optional) admin interface. To build it:
-
-0. Install NodeJS 14 or higher ([here](https://nodejs.org/en/download/))
-1. Enter `/engine/js`
-2. `make`
-3. Deploy the server to host the admin interface
-4. Go to `localhost:8081/admin/`
-5. Paste the contents of `engine/game_server/src/auth.txt`, generated randomly by a build script, into the alert dialog
-
-### Macros
-
-Many macros are utilized by the codebase. Mk48-specific macros can be found in the `macros` directory,
-and game engine macros can be found in the `engine/engine_macros` directory. A few notable macros are:
-- Mk48 entity loader (generates `EntityData` for all entity types, used by both client and server)
-- Game engine audio loader (generates `Audio` enum for client, with a variant per sound)
-- Game engine settings (generates Javascript bindings for settings structs)
-- Game engine renderer layer (for composable rendering layers)
-
-## Contributing
-See [Contributing](https://github.com/SoftbearStudios/mk48/wiki/Contributing) Wiki page.
-
-## Trademark
-
-Mk48.io is a trademark of Softbear, Inc.
+Mk48.io is a trademark of Softbear, Inc. This fork is not affiliated with or endorsed by
+Softbear, Inc.
