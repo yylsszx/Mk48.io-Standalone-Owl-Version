@@ -26,6 +26,9 @@ jobs:
       - name: Cargo check (native — server lib, game_server, standalone, trainer)
         run: |
           (cd engine && cargo check -p game_server -p standalone)
+          # The server binary embeds the prebuilt client via minicdn; an empty dir is enough
+          # for a type check (the real dist is built later in this job).
+          mkdir -p client/dist
           (cd server && cargo check)
           (cd trainer && cargo check)
 
