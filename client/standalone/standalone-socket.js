@@ -44,9 +44,22 @@
     this.onerror = null;
     this.onmessage = null;
     this._sendQueue = [];
+    this._opening = false;
     liveSockets.push(this);
     if (!game) pendingSockets.push(this);
-    else this._open(game);
+    else scheduleOpen(this, game);
+  }
+
+  /// Never open synchronously: the game client assigns its onopen/onmessage handlers right
+  /// after constructing the websocket, so opening must wait at least one tick of the event
+  /// loop or the client stays in CONNECTING forever.
+  function scheduleOpen(sock, target) {
+    if (sock._opening || sock.readyState !== 0) return;
+    sock._opening = true;
+    setTimeout(function () {
+      sock._opening = false;
+      if (sock.readyState === 0 && target) sock._open(target);
+    }, 0);
   }
 
   FakeWebSocket.CONNECTING = 0;
@@ -143,7 +156,7 @@
         window.__mk48SimTickHz = TICK_HZ;
         var queued = pendingSockets;
         pendingSockets = [];
-        for (var i = 0; i < queued.length; i++) queued[i]._open(game);
+        for (var i = 0; i < queued.length; i++) scheduleOpen(queued[i], game);
         console.log('[standalone] simulation ready (' + bots + ' bots)');
         requestAnimationFrame(tick);
       })

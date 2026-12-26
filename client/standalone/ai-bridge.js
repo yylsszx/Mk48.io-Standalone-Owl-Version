@@ -49,7 +49,7 @@
     },
     take: function () {
       var value = latest;
-      latest = null;
+      latest = ''; // empty => the pilot consumes it and retries next cycle
       return value;
     },
   };
@@ -95,7 +95,7 @@
         setStatus('llm', latest ? 'LLM chose ' + latest : 'LLM reply unrecognized');
       })
       .catch(function (e) {
-        latest = null;
+        latest = ''; // empty => the pilot consumes it and retries next cycle
         setStatus('llm', 'LLM error: ' + e.message);
       })
       .then(function () { llmBusy = false; });
@@ -139,7 +139,7 @@
 
   function localDecide(prompt) {
     ensureLocalModel().then(function (pipe) {
-      if (!pipe) { latest = null; return; }
+      if (!pipe) { latest = ''; return; } // empty => retry next cycle
       pipe([{ role: 'user', content: prompt }], { max_new_tokens: 6, do_sample: false })
         .then(function (out) {
           var text = '';
@@ -154,7 +154,7 @@
           setStatus('local', latest ? 'model chose ' + latest : 'model reply unrecognized');
         })
         .catch(function (e) {
-          latest = null;
+          latest = ''; // empty => the pilot consumes it and retries next cycle
           setStatus('local', 'model error: ' + e.message);
         });
     });
@@ -174,7 +174,28 @@
     }
   }
 
-  function buildPanel() {
+  function mountPanel() {
+    // Mount on <html> (not <body>): the game's yew renderer clears the body when it mounts,
+    // which would remove a body-level panel.
+    var root = document.documentElement;
+    if (document.getElementById('mk48-ai-btn')) return;
+    var button = document.getElementById('mk48-ai-btn');
+    var panel = document.getElementById('mk48-ai-panel');
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'mk48-ai-btn';
+      button.textContent = '🤖 AI';
+      root.appendChild(button);
+    }
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'mk48-ai-panel';
+      root.appendChild(panel);
+    }
+    fillPanel(button, panel);
+  }
+
+  function fillPanel(button, panel) {
     var style = document.createElement('style');
     style.textContent =
       '#mk48-ai-btn{position:fixed;right:12px;bottom:12px;z-index:9990;background:#0a2a52;color:#cfe6ff;' +
@@ -191,13 +212,9 @@
       '#mk48-ai-panel label{display:block;margin:4px 0 2px;font-size:12px;color:#bcd8f5}';
     document.head.appendChild(style);
 
-    var button = document.createElement('button');
-    button.id = 'mk48-ai-btn';
     button.textContent = '🤖 AI';
     button.onclick = function () { panel.classList.toggle('open'); };
 
-    panel = document.createElement('div');
-    panel.id = 'mk48-ai-panel';
     panel.innerHTML =
       '<h4>Your pilot</h4>' +
       '<div class="row"><select id="mk48-ai-mode">' +
@@ -224,9 +241,6 @@
       '  <option value="neural">Neural networks (self-learning)</option>' +
       '  <option value="classic">Classic mk48 AI</option>' +
       '</select></div>';
-
-    document.body.appendChild(button);
-    document.body.appendChild(panel);
 
     var modeSel = panel.querySelector('#mk48-ai-mode');
     var enemySel = panel.querySelector('#mk48-ai-enemy');
@@ -261,9 +275,24 @@
     pollSim();
   }
 
+  // Build the panel once the DOM is ready, and re-mount defensively (the game's renderer
+  // manages <body>, so the panel lives on <html> and re-attaches if ever removed).
+  function start() {
+    mountPanel();
+    var reattach = setInterval(function () {
+      if (document.getElementById('mk48-ai-btn')) {
+        clearInterval(reattach);
+        return;
+      }
+      mountPanel();
+    }, 1000);
+    // Stop re-attaching after a minute no matter what.
+    setTimeout(function () { clearInterval(reattach); }, 60000);
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', buildPanel);
+    document.addEventListener('DOMContentLoaded', start);
   } else {
-    buildPanel();
+    start();
   }
 })();
