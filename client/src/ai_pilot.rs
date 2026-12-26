@@ -592,7 +592,7 @@ fn best_firing_solution_client(
         };
         let enemy_data = enemy_type.data();
         for (i, armament) in data.armaments.iter().enumerate() {
-            if !reloads.get(i).copied().unwrap_or(false) {
+            if !reloads.get(i).map(|reloaded| *reloaded).unwrap_or(false) {
                 continue;
             }
             let armament_data = armament.entity_type.data();
