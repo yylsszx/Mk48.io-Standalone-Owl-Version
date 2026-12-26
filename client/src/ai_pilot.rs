@@ -310,7 +310,7 @@ impl AiPilot {
                     self.decision_cooldown = Self::NN_DECISION_PERIOD;
                 } else if self.decision_cooldown <= 0.0 {
                     self.decision_cooldown = Self::NN_DECISION_PERIOD;
-                    let obs_json = Self::situation_json(
+                    let obs_json = self.situation_json(
                         &own,
                         data,
                         &sights,
