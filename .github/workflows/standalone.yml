@@ -44,8 +44,10 @@ jobs:
       - name: Build standalone simulation (wasm32)
         run: |
           (cd engine && cargo build -p standalone --release --target wasm32-unknown-unknown)
-          wasm-bindgen --target web --out-dir ../client/standalone --out-name standalone engine/target/wasm32-unknown-unknown/release/standalone.wasm
+          wasm-bindgen --target web --out-dir client/standalone --out-name standalone engine/target/wasm32-unknown-unknown/release/standalone.wasm
           ls -la client/standalone/
+          test -f client/standalone/standalone.js
+          test -f client/standalone/standalone_bg.wasm
 
       - name: Install trunk 0.15.0
         run: |
