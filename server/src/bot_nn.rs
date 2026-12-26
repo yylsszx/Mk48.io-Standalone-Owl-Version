@@ -261,7 +261,7 @@ impl NnBrain {
                     .map(|(_, d)| distance_squared < *d)
                     .unwrap_or(true)
                 {
-                    closest_enemy = Some((distance_squared, contact));
+                    closest_enemy = Some((contact, distance_squared));
                 }
             }
 
@@ -358,10 +358,7 @@ impl NnBrain {
         let fire = if wants_fire {
             closest_enemy
                 .as_ref()
-                .and_then(|(distance_squared, enemy)| {
-                    let _ = distance_squared;
-                    best_firing_solution(&own, data, enemy)
-                })
+                .and_then(|(_, enemy)| best_firing_solution(&own, data, enemy))
                 .map(|(armament_index, _, _)| Fire { armament_index })
         } else {
             None
