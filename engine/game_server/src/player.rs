@@ -7,7 +7,9 @@ use crate::game_service::GameArenaService;
 use crate::invitation::InvitationRepo;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::metric::MetricRepo;
-use crate::team::{PlayerTeamData, TeamRepo};
+use crate::team::PlayerTeamData;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::team::TeamRepo;
 use crate::util::diff_large_n;
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use core_protocol::dto::{InvitationDto, PlayerDto};
@@ -447,9 +449,16 @@ impl<G: GameArenaService> PlayerData<G> {
     }
 
     /// Gets any invitation accepted by the player (always [`None`] for bots).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn invitation_accepted(&self) -> Option<&InvitationDto> {
         self.client()
             .and_then(|c| c.invitation.invitation_accepted.as_ref())
+    }
+
+    /// Standalone mode has no invitation system.
+    #[cfg(target_arch = "wasm32")]
+    pub fn invitation_accepted(&self) -> Option<&InvitationDto> {
+        None
     }
 
     /// A lagging indicator of [`GameArenaService::is_alive`], updated after the game runs.

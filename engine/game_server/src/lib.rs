@@ -23,6 +23,11 @@ pub mod player;
 #[macro_use]
 pub mod util;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "team.rs"]
+pub mod team;
+#[cfg(target_arch = "wasm32")]
+#[path = "team_wasm.rs"]
 pub mod team;
 
 #[cfg(not(target_arch = "wasm32"))]
