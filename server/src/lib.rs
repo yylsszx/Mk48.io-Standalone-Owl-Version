@@ -16,6 +16,7 @@
 
 pub mod arena;
 pub mod bot;
+pub mod bot_nn;
 pub mod collision;
 pub mod complete_ref;
 pub mod contact_ref;

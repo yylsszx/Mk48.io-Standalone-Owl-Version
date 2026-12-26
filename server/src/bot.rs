@@ -23,8 +23,197 @@ use rand::seq::IteratorRandom;
 use rand::{thread_rng, Rng};
 use std::sync::Arc;
 
-/// Bot implements a ship-controlling AI that is, in many ways, equivalent to a player.
-pub struct Bot {
+use crate::bot_nn::NnBrain;
+
+/// Returns true if there is land or border at the given position.
+pub(crate) fn is_land_or_border(pos: Vec2, terrain: &Terrain, world_radius: f32) -> bool {
+    if pos.length_squared() > world_radius.powi(2) {
+        return true;
+    }
+
+    terrain.sample(pos).unwrap_or(Altitude::MIN) >= terrain::SAND_LEVEL
+}
+
+/// A bot ship's brain.
+///
+/// Every enemy ship gets its own instance. By default the brain is an independently-learning
+/// neural network ([`NnBrain`]); the classic heuristic AI remains available for comparison
+/// (switch at runtime via `bot_nn::set_bot_mode`).
+pub enum Bot {
+    Nn(NnBrain),
+    Heuristic(HeuristicBrain),
+}
+
+impl Default for Bot {
+    fn default() -> Self {
+        if crate::bot_nn::nn_bots_enabled() {
+            Bot::Nn(NnBrain::default())
+        } else {
+            Bot::Heuristic(HeuristicBrain::default())
+        }
+    }
+}
+
+impl Bot {
+    /// update processes a complete update and returns some command (or None to quit).
+    fn update<'a, U: 'a + CompleteTrait<'a>>(
+        &mut self,
+        update: U,
+        player_id: PlayerId,
+    ) -> BotAction<Command> {
+        // Allow switching brain type at runtime.
+        let switched = match self {
+            Bot::Nn(_) if !crate::bot_nn::nn_bots_enabled() => Some(Bot::Heuristic(HeuristicBrain::default())),
+            Bot::Heuristic(_) if crate::bot_nn::nn_bots_enabled() => Some(Bot::Nn(NnBrain::default())),
+            _ => None,
+        };
+        if let Some(switched) = switched {
+            *self = switched;
+        }
+
+        match self {
+            Bot::Nn(nn) => nn.update(update, player_id),
+            Bot::Heuristic(heuristic) => heuristic.update(update, player_id),
+        }
+    }
+}
+
+/// Chooses a boat type for a fresh bot spawn.
+pub(crate) fn choose_spawn(rng: &mut ThreadRng) -> EntityType {
+    EntityType::spawn_options(0, true)
+        .choose(rng)
+        .expect("there must be at least one entity type to spawn as")
+}
+
+/// Chooses an upgrade for a bot, if its score allows and it is ambitious enough.
+pub(crate) fn choose_upgrade(
+    boat_type: EntityType,
+    score: u32,
+    level_ambition: u8,
+    rng: &mut ThreadRng,
+) -> Option<Command> {
+    if boat_type.data().level >= level_ambition {
+        return None;
+    }
+    boat_type
+        .upgrade_options(score, true)
+        .choose(rng)
+        .map(|entity_type| Command::Upgrade(Upgrade { entity_type }))
+}
+
+/// The best (cheapest-angle) firing solution for `armaments` of the given boat against `enemy`.
+///
+/// Returns the armament index, the position to aim at and the angle difference.
+pub(crate) fn best_firing_solution<U: ContactTrait>(
+    boat: &U,
+    data: &EntityData,
+    enemy: &U,
+) -> Option<(u8, Vec2, Angle)> {
+    let reloads = boat.reloads();
+    let enemy_data = enemy.data();
+    let mut best_firing_solution = None;
+
+    for (i, armament) in data.armaments.iter().enumerate() {
+        if !reloads[i] {
+            // Not yet reloaded.
+            continue;
+        }
+
+        let armament_entity_data: &EntityData = armament.entity_type.data();
+        if !matches!(
+            armament_entity_data.kind,
+            EntityKind::Weapon | EntityKind::Aircraft | EntityKind::Decoy
+        ) {
+            continue;
+        }
+
+        let relevant = match enemy_data.kind {
+            EntityKind::Aircraft | EntityKind::Weapon => {
+                if enemy.altitude().is_airborne() {
+                    matches!(armament_entity_data.sub_kind, EntitySubKind::Sam)
+                } else if enemy_data.sub_kind == EntitySubKind::Torpedo
+                    && enemy_data.sensors.sonar.range > 0.0
+                {
+                    armament_entity_data.kind == EntityKind::Decoy
+                        && armament_entity_data.sub_kind == EntitySubKind::Sonar
+                } else {
+                    false
+                }
+            }
+            EntityKind::Boat => {
+                if enemy_data.level == 1 && armament_entity_data.sub_kind == EntitySubKind::Shell {
+                    // Don't attempt to sink level 1 boats with shells, as it is very
+                    // toxic for new players to die in this way.
+                    false
+                } else if enemy.altitude().is_submerged() {
+                    matches!(
+                        armament_entity_data.sub_kind,
+                        EntitySubKind::Torpedo
+                            | EntitySubKind::Plane
+                            | EntitySubKind::Heli
+                            | EntitySubKind::DepthCharge
+                            | EntitySubKind::RocketTorpedo
+                    )
+                } else {
+                    matches!(
+                        armament_entity_data.sub_kind,
+                        EntitySubKind::Torpedo
+                            | EntitySubKind::Plane
+                            | EntitySubKind::Heli
+                            | EntitySubKind::DepthCharge
+                            | EntitySubKind::Rocket
+                            | EntitySubKind::Missile
+                            | EntitySubKind::Shell
+                    )
+                }
+            }
+            _ => false,
+        };
+
+        if !relevant {
+            continue;
+        }
+
+        if let Some(turret_index) = armament.turret {
+            if !data.turrets[turret_index].within_azimuth(boat.turrets()[turret_index]) {
+                // Out of azimuth range; cannot fire.
+                continue;
+            }
+        }
+
+        let transform = *boat.transform() + data.armament_transform(boat.turrets(), i);
+        let angle = Angle::from(enemy.transform().position - transform.position);
+
+        let mut angle_diff = (angle - transform.direction).abs();
+        if armament.vertical
+            || matches!(
+                armament_entity_data.kind,
+                EntityKind::Aircraft | EntityKind::Decoy
+            )
+        {
+            angle_diff = Angle::ZERO;
+        }
+
+        if angle_diff > Angle::from_degrees(60.0) {
+            continue;
+        }
+
+        let firing_solution = (i as u8, enemy.transform().position, angle_diff);
+
+        if firing_solution.2
+            < best_firing_solution
+                .map(|s: (u8, Vec2, Angle)| s.2)
+                .unwrap_or(Angle::MAX)
+        {
+            best_firing_solution = Some(firing_solution);
+        }
+    }
+
+    best_firing_solution
+}
+
+/// The classic (non-neural) ship AI, equivalent to a player in many ways.
+pub struct HeuristicBrain {
     /// Chance of attacking, randomized to improve variety of bots.
     aggression: f32,
     /// Amount to offset steering by. This creates more interesting behavior.
@@ -39,7 +228,7 @@ pub struct Bot {
     was_submerging: bool,
 }
 
-impl Default for Bot {
+impl Default for HeuristicBrain {
     fn default() -> Self {
         let mut rng = thread_rng();
 
@@ -60,19 +249,10 @@ impl Default for Bot {
     }
 }
 
-impl Bot {
+impl HeuristicBrain {
     /// This arbitrary value controls how chill the bots are. If too high, bots are trigger-happy
     /// maniacs, and the waters get filled with stray torpedoes.
     const MAX_AGGRESSION: f32 = 0.1;
-
-    /// Returns true if there is land or border at the given position.
-    fn is_land_or_border(pos: Vec2, terrain: &Terrain, world_radius: f32) -> bool {
-        if pos.length_squared() > world_radius.powi(2) {
-            return true;
-        }
-
-        terrain.sample(pos).unwrap_or(Altitude::MIN) >= terrain::SAND_LEVEL
-    }
 
     /// update processes a complete update and returns some command (or None to quit).
     fn update<'a, U: 'a + CompleteTrait<'a>>(
@@ -118,7 +298,7 @@ impl Bot {
                 let angle =
                     Angle::from_radians(i as f32 * (2.0 * std::f32::consts::PI / SAMPLES as f32));
                 let delta_position = angle.to_vec() * data.length;
-                if Self::is_land_or_border(
+                if is_land_or_border(
                     boat.transform().position + delta_position,
                     terrain,
                     update.world_radius(),
@@ -198,110 +378,9 @@ impl Bot {
                 }
             }
 
-            let mut best_firing_solution = None;
-
-            if let Some((enemy, _)) = closest_enemy {
-                let reloads = boat.reloads();
-                let enemy_data = enemy.data();
-                for (i, armament) in data.armaments.iter().enumerate() {
-                    if !reloads[i] {
-                        // Not yet reloaded.
-                        continue;
-                    }
-
-                    let armament_entity_data: &EntityData = armament.entity_type.data();
-                    if !matches!(
-                        armament_entity_data.kind,
-                        EntityKind::Weapon | EntityKind::Aircraft | EntityKind::Decoy
-                    ) {
-                        continue;
-                    }
-
-                    let relevant = match enemy_data.kind {
-                        EntityKind::Aircraft | EntityKind::Weapon => {
-                            if enemy.altitude().is_airborne() {
-                                matches!(armament_entity_data.sub_kind, EntitySubKind::Sam)
-                            } else if enemy_data.sub_kind == EntitySubKind::Torpedo
-                                && enemy_data.sensors.sonar.range > 0.0
-                            {
-                                armament_entity_data.kind == EntityKind::Decoy
-                                    && armament_entity_data.sub_kind == EntitySubKind::Sonar
-                            } else {
-                                false
-                            }
-                        }
-                        EntityKind::Boat => {
-                            if enemy.data().level == 1
-                                && armament_entity_data.sub_kind == EntitySubKind::Shell
-                            {
-                                // Don't attempt to sink level 1 boats with shells, as it is very
-                                // toxic for new players to die in this way.
-                                false
-                            } else if enemy.altitude().is_submerged() {
-                                matches!(
-                                    armament_entity_data.sub_kind,
-                                    EntitySubKind::Torpedo
-                                        | EntitySubKind::Plane
-                                        | EntitySubKind::Heli
-                                        | EntitySubKind::DepthCharge
-                                        | EntitySubKind::RocketTorpedo
-                                )
-                            } else {
-                                matches!(
-                                    armament_entity_data.sub_kind,
-                                    EntitySubKind::Torpedo
-                                        | EntitySubKind::Plane
-                                        | EntitySubKind::Heli
-                                        | EntitySubKind::DepthCharge
-                                        | EntitySubKind::Rocket
-                                        | EntitySubKind::Missile
-                                        | EntitySubKind::Shell
-                                )
-                            }
-                        }
-                        _ => false,
-                    };
-
-                    if !relevant {
-                        continue;
-                    }
-
-                    if let Some(turret_index) = armament.turret {
-                        if !data.turrets[turret_index].within_azimuth(boat.turrets()[turret_index])
-                        {
-                            // Out of azimuth range; cannot fire.
-                            continue;
-                        }
-                    }
-
-                    let transform = *boat.transform() + data.armament_transform(boat.turrets(), i);
-                    let angle = Angle::from(enemy.transform().position - transform.position);
-
-                    let mut angle_diff = (angle - transform.direction).abs();
-                    if armament.vertical
-                        || matches!(
-                            armament_entity_data.kind,
-                            EntityKind::Aircraft | EntityKind::Decoy
-                        )
-                    {
-                        angle_diff = Angle::ZERO;
-                    }
-
-                    if angle_diff > Angle::from_degrees(60.0) {
-                        continue;
-                    }
-
-                    let firing_solution = (i as u8, enemy.transform().position, angle_diff);
-
-                    if firing_solution.2
-                        < best_firing_solution
-                            .map(|s: (u8, Vec2, Angle)| s.2)
-                            .unwrap_or(Angle::MAX)
-                    {
-                        best_firing_solution = Some(firing_solution);
-                    }
-                }
-            }
+            let best_firing_solution = closest_enemy
+                .as_ref()
+                .and_then(|(enemy, _)| best_firing_solution(&boat, data, enemy));
 
             self.was_submerging = if data.sub_kind == EntitySubKind::Submarine {
                 // More positive values mean want to surface, more negative values mean want to dive.
@@ -336,13 +415,10 @@ impl Bot {
                 hint: None,
             });
 
-            if rng.gen_bool(self.aggression as f64) && data.level < self.level_ambition {
+            if rng.gen_bool(self.aggression as f64) {
                 // Upgrade, if possible.
-                if let Some(entity_type) = boat_type
-                    .upgrade_options(update.score(), true)
-                    .choose(&mut rng)
-                {
-                    ret = Command::Upgrade(Upgrade { entity_type });
+                if let Some(command) = choose_upgrade(boat_type, update.score(), self.level_ambition, &mut rng) {
+                    ret = command;
                 }
             }
 
@@ -352,9 +428,7 @@ impl Bot {
             BotAction::Quit
         } else {
             BotAction::Some(Command::Spawn(Spawn {
-                entity_type: EntityType::spawn_options(0, true)
-                    .choose(&mut rng)
-                    .expect("there must be at least one entity type to spawn as"),
+                entity_type: choose_spawn(&mut rng),
             }))
         }
     }

@@ -308,4 +308,16 @@ pub mod wasm {
             self.inner.pending()
         }
     }
+
+    /// Switches enemy ship brains: 0 = neural network (default), 1 = classic heuristic.
+    #[wasm_bindgen]
+    pub fn set_bot_mode(mode: u8) {
+        server::bot_nn::set_bot_mode(mode);
+    }
+
+    /// Current enemy ship brain mode (0 = neural, 1 = heuristic).
+    #[wasm_bindgen]
+    pub fn bot_mode() -> u8 {
+        server::bot_nn::bot_mode()
+    }
 }
