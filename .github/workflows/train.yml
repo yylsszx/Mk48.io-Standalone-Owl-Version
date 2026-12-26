@@ -6,7 +6,7 @@ on:
       minutes:
         description: "Training minutes"
         required: false
-        default: "25"
+        default: "40"
   schedule:
     # Optional nightly top-up run (UTC 03:10), keeps policies improving.
     - cron: "10 3 * * *"
@@ -30,7 +30,7 @@ jobs:
       - name: Train
         working-directory: trainer
         run: |
-          cargo run --release -- --minutes "${{ github.event.inputs.minutes || '25' }}" --population 12 --episodes 8 --bots 24 --episode-ticks 900 --threads 4 --out ../trained.bincode
+          cargo run --release -- --minutes "${{ github.event.inputs.minutes || '40' }}" --population 12 --episodes 16 --bots 24 --episode-ticks 1200 --threads 4 --out ../trained.bincode
 
       - name: Upload trained checkpoint
         uses: actions/upload-artifact@v4

@@ -17,14 +17,67 @@
   'use strict';
 
   var LS_KEY = '__mk48_ai_config_v1';
+  var DEFAULT_SCRIPT = [
+    '// Your captain script: runs ~2x/second with the situation below.',
+    '// Return an intent letter:',
+    '//   A engage  B kite  C retreat  D open water  E collect',
+    '//   F dive    G surface H defend',
+    '// ...or an object for direct control:',
+    '//   {steerToBearing: 123, throttle: 0.9, fire: true, submerge: false}',
+    '// o = {heading, speed, maxSpeed, health, weaponsReady, isSub, submerged,',
+    '//      borderDist, enemies: [{bearing, dist, level, health}],',
+    '//      coins: [{bearing, dist}], terrain: [8 land-ray distances in hull lengths]}',
+    'function captain(o) {',
+    '  if (o.borderDist < 500) return \'D\';',
+    '  if (o.terrain.some(function (t) { return t < 2; })) return \'D\';',
+    '  var e = o.enemies && o.enemies[0];',
+    '  if (o.health < 0.3 && e && e.dist < 1200) return o.isSub ? \'F\' : \'C\';',
+    '  if (e) {',
+    '    if (e.dist < 500) return \'B\';',
+    '    if (e.dist > 1100) return \'A\';',
+    '    return o.weaponsReady > 0 ? \'H\' : \'B\';',
+    '  }',
+    '  if (o.coins && o.coins.length) return \'E\';',
+    '  return \'H\';',
+    '}',
+  ].join('\n');
   var DEFAULTS = {
     mode: 'manual',
     endpoint: 'https://api.openai.com/v1',
     apiKey: '',
     model: 'gpt-4o-mini',
     enemyNeural: true,
+    script: DEFAULT_SCRIPT,
   };
   var config = load();
+  if (typeof config.script !== 'string' || !config.script.trim()) {
+    config.script = DEFAULT_SCRIPT;
+  }
+
+  // Compile the user script once; recompiled when applied from the panel.
+  var scriptFn = null;
+  var scriptError = null;
+
+  function compileScript(code) {
+    try {
+      // eslint-disable-next-line no-new-func
+      var fn = new Function('obs', '"use strict";\n' + code + '\nreturn captain(obs);');
+      // Smoke-test with a minimal but complete observation.
+      fn({
+        heading: 0, speed: 0, maxSpeed: 10, health: 1, weaponsReady: 0,
+        isSub: false, submerged: false, borderDist: 1000,
+        enemies: [], coins: [], terrain: [6, 6, 6, 6, 6, 6, 6, 6],
+      });
+      scriptFn = fn;
+      scriptError = null;
+      return true;
+    } catch (e) {
+      scriptFn = null;
+      scriptError = e.message;
+      return false;
+    }
+  }
+  compileScript(config.script);
 
   function load() {
     try {
@@ -46,6 +99,19 @@
     request: function (prompt, useLocal) {
       if (useLocal) localDecide(prompt);
       else llmDecide(prompt);
+    },
+    script: function (obsJson) {
+      if (!scriptFn) { latest = ''; return; }
+      try {
+        var obs = JSON.parse(obsJson);
+        var out = scriptFn(obs);
+        if (out === undefined || out === null) { latest = ''; return; }
+        latest = typeof out === 'string' ? out : JSON.stringify(out);
+        if (statusEls.script) statusEls.script.textContent = 'script: ' + latest;
+      } catch (e) {
+        latest = '';
+        if (statusEls.script) statusEls.script.textContent = 'script error: ' + e.message;
+      }
     },
     take: function () {
       var value = latest;
@@ -220,9 +286,23 @@
       '<div class="row"><select id="mk48-ai-mode">' +
       '  <option value="manual">Manual (you steer)</option>' +
       '  <option value="nn">RL neural network</option>' +
+      '  <option value="script">Script (editable)</option>' +
       '  <option value="llm">LLM (API endpoint)</option>' +
       '  <option value="local-model">Local open-source model</option>' +
       '</select></div>' +
+      '<h4>Pilot script</h4>' +
+      '<div class="row hint">JavaScript, runs ~2x/s. Return an intent letter (A engage, B kite,' +
+      ' C retreat, D open water, E collect, F dive, G surface, H defend) or' +
+      ' {steerToBearing, throttle, fire, submerge}.</div>' +
+      '<textarea id="mk48-ai-script" rows="12" style="width:100%;box-sizing:border-box;' +
+      'background:#061626;color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;' +
+      'font:11px monospace;padding:6px"></textarea>' +
+      '<div class="row"><button id="mk48-ai-script-apply" style="width:48%;background:#0a2a52;' +
+      'color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">' +
+      'Apply script</button><button id="mk48-ai-script-reset" style="width:48%;background:#0a2a52;' +
+      'color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">' +
+      'Reset default</button></div>' +
+      '<div class="status" id="mk48-ai-script-status"></div>' +
       '<h4>LLM settings</h4>' +
       '<label>Endpoint (OpenAI-compatible)</label>' +
       '<input id="mk48-ai-endpoint" placeholder="https://api.openai.com/v1">' +
@@ -247,14 +327,17 @@
     var endpointInput = panel.querySelector('#mk48-ai-endpoint');
     var keyInput = panel.querySelector('#mk48-ai-key');
     var modelInput = panel.querySelector('#mk48-ai-model');
+    var scriptInput = panel.querySelector('#mk48-ai-script');
     statusEls.llm = panel.querySelector('#mk48-ai-llm-status');
     statusEls.local = panel.querySelector('#mk48-ai-local-status');
+    statusEls.script = panel.querySelector('#mk48-ai-script-status');
 
     modeSel.value = config.mode;
     enemySel.value = config.enemyNeural ? 'neural' : 'classic';
     endpointInput.value = config.endpoint;
     keyInput.value = config.apiKey;
     modelInput.value = config.model;
+    scriptInput.value = config.script;
 
     modeSel.onchange = function () { config.mode = modeSel.value; save(); };
     enemySel.onchange = function () {
@@ -265,6 +348,25 @@
     endpointInput.onchange = function () { config.endpoint = endpointInput.value.trim() || DEFAULTS.endpoint; save(); };
     keyInput.onchange = function () { config.apiKey = keyInput.value.trim(); save(); };
     modelInput.onchange = function () { config.model = modelInput.value.trim() || DEFAULTS.model; save(); };
+
+    panel.querySelector('#mk48-ai-script-apply').onclick = function () {
+      var code = scriptInput.value;
+      if (compileScript(code)) {
+        config.script = code;
+        save();
+        statusEls.script.textContent = scriptError ? '' : 'script applied';
+      } else {
+        statusEls.script.textContent = 'script error: ' + scriptError;
+      }
+    };
+    panel.querySelector('#mk48-ai-script-reset').onclick = function () {
+      scriptInput.value = DEFAULT_SCRIPT;
+      compileScript(DEFAULT_SCRIPT);
+      config.script = DEFAULT_SCRIPT;
+      save();
+      statusEls.script.textContent = 'script reset to default captain';
+    };
+    statusEls.script.textContent = scriptFn ? 'script ready' : 'script error: ' + scriptError;
     panel.querySelector('#mk48-ai-load-local').onclick = function () { ensureLocalModel(); };
 
     // Once the simulation is ready, apply the remembered enemy fleet mode.

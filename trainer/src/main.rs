@@ -26,9 +26,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let minutes: f32 = arg(&args, "--minutes", 20.0);
     let population_size: usize = arg(&args, "--population", 12);
-    let episodes_per_generation: usize = arg(&args, "--episodes", 8);
+    let episodes_per_generation: usize = arg(&args, "--episodes", 16);
     let bots_per_episode: usize = arg(&args, "--bots", 24);
-    let episode_ticks: u32 = arg(&args, "--episode-ticks", 900);
+    let episode_ticks: u32 = arg(&args, "--episode-ticks", 1200);
     let threads: usize = arg(&args, "--threads", 4).max(1);
     let out_path: PathBuf = PathBuf::from(arg_str(&args, "--out", "best.bincode"));
 

@@ -52,8 +52,11 @@ impl Standalone {
 
         let bot_quota = bot_quota.clamp(4, 128);
 
-        // World radius scales with population (mirrors native arena sizing).
-        let mut service = Server::new(bot_quota);
+        // World radius scales with population (mirrors native arena sizing), but the sea
+        // should feel busy: size the world for roughly half the bot quota (~2x the density
+        // of a hosted arena with the same number of ships).
+        let world_players = (bot_quota / 2).max(20);
+        let mut service = Server::new(world_players);
 
         // The local (human) player. PlayerId 1 is reserved for the offline solo player.
         let local_id = PlayerId::SOLO_OFFLINE;
@@ -324,5 +327,11 @@ pub mod wasm {
     #[wasm_bindgen]
     pub fn bot_mode() -> u8 {
         server::bot_nn::bot_mode()
+    }
+
+    /// Generation of the embedded pre-trained policy checkpoint (0 = none loaded).
+    #[wasm_bindgen]
+    pub fn nn_checkpoint_generation() -> u32 {
+        server::bot_nn::checkpoint_generation()
     }
 }

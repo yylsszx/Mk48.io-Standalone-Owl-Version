@@ -71,6 +71,38 @@ impl Intent {
     }
 }
 
+/// What a pilot script can return: a high-level intent letter, or direct steering.
+enum ScriptAction {
+    Intent(Intent),
+    Steer {
+        bearing_deg: f32,
+        throttle: f32,
+        fire: bool,
+        submerge: Option<bool>,
+    },
+}
+
+/// Parses a script decision: either an intent letter ('A'-'H') or a JSON object
+/// `{steerToBearing: degrees, throttle: 0..1, fire: bool, submerge: bool?}`.
+fn parse_script_result(result: &str) -> Option<ScriptAction> {
+    let trimmed = result.trim();
+    if trimmed.starts_with('{') {
+        let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+        let object = value.as_object()?;
+        let bearing_deg = object.get("steerToBearing").and_then(|v| v.as_f64())?;
+        let throttle = object.get("throttle").and_then(|v| v.as_f64()).unwrap_or(0.7);
+        let fire = object.get("fire").and_then(|v| v.as_bool()).unwrap_or(false);
+        let submerge = object.get("submerge").and_then(|v| v.as_bool());
+        return Some(ScriptAction::Steer {
+            bearing_deg: bearing_deg as f32,
+            throttle: throttle as f32,
+            fire,
+            submerge,
+        });
+    }
+    Intent::parse(trimmed).map(ScriptAction::Intent)
+}
+
 /// Pilot mode as configured from the AI panel.
 #[derive(Clone, Copy, PartialEq)]
 pub enum PilotMode {
@@ -78,6 +110,7 @@ pub enum PilotMode {
     Nn,
     Llm,
     LocalModel,
+    Script,
 }
 
 /// One visible contact, normalized for both the policy observation and intent execution.
@@ -94,6 +127,8 @@ pub struct AiPilot {
     decision_cooldown: f32,
     request_pending: bool,
     heading_target: Angle,
+    /// Whether heading_target was initialized from the boat's actual heading.
+    steered_yet: bool,
     velocity_fraction: f32,
     submerge: bool,
     learn: LearnConfig,
@@ -108,6 +143,7 @@ impl Default for AiPilot {
             decision_cooldown: 0.0,
             request_pending: false,
             heading_target: Angle::ZERO,
+            steered_yet: false,
             velocity_fraction: 0.7,
             submerge: false,
             learn: LearnConfig::default(),
@@ -122,6 +158,8 @@ impl AiPilot {
     const INTENT_PERIOD: f32 = 1.4;
     /// Desired standoff distance for the kite intent (meters).
     const KITE_DISTANCE: f32 = 900.0;
+    /// Seconds between script-mode executions of the current intent.
+    const SCRIPT_EXECUTE_PERIOD: f32 = 0.25;
 
     pub fn set_mode(&mut self, mode: PilotMode) {
         if self.mode != mode {
@@ -234,10 +272,58 @@ impl AiPilot {
             data.length.max(1.0),
         );
 
+        // Initialize steering from the boat's actual heading (not "north").
+        if !self.steered_yet {
+            self.steered_yet = true;
+            self.heading_target = own.transform().direction;
+        }
+
         // --- decide ---
         self.decision_cooldown -= dt;
         match self.mode {
             PilotMode::Manual => unreachable!(),
+            PilotMode::Script => {
+                // The editable script (AI panel) decides: a letter intent like the LLM, or a
+                // direct {steerToBearing, throttle, fire} object for full control.
+                if let Some(result) = bridge_take_decision() {
+                    match parse_script_result(&result) {
+                        Some(ScriptAction::Intent(intent)) => {
+                            self.intent = Some(intent);
+                        }
+                        Some(ScriptAction::Steer {
+                            bearing_deg,
+                            throttle,
+                            fire,
+                            submerge,
+                        }) => {
+                            self.heading_target = Angle::from_degrees(bearing_deg);
+                            self.velocity_fraction = throttle.clamp(0.0, 1.0);
+                            if let Some(submerge) = submerge {
+                                if data.sub_kind == EntitySubKind::Submarine {
+                                    self.submerge = submerge;
+                                }
+                            }
+                            self.send_control(&own, data, fire, None, context);
+                        }
+                        None => {}
+                    }
+                    self.decision_cooldown = Self::NN_DECISION_PERIOD;
+                } else if self.decision_cooldown <= 0.0 {
+                    self.decision_cooldown = Self::NN_DECISION_PERIOD;
+                    let obs_json = Self::situation_json(
+                        &own,
+                        data,
+                        &sights,
+                        &terrain_dist,
+                        context.state.game.world_radius,
+                    );
+                    bridge_request_script(&obs_json);
+                }
+
+                if let Some(intent) = self.intent {
+                    self.apply_intent(intent, &own, data, &sights, &terrain_dist, context);
+                }
+            }
             PilotMode::Nn => {
                 if self.decision_cooldown <= 0.0 {
                     self.decision_cooldown = Self::NN_DECISION_PERIOD;
@@ -434,6 +520,60 @@ impl AiPilot {
             pay: None,
             hint: None,
         }));
+    }
+
+    /// Machine-readable situation for the pilot script (JSON).
+    fn situation_json(
+        &self,
+        own: &Contact,
+        data: &EntityData,
+        sights: &[Sight],
+        terrain_dist: &[f32; obs::TERRAIN_RAYS],
+        world_radius: f32,
+    ) -> String {
+        let own_position = own.transform().position;
+        let enemies: Vec<serde_json::Value> = sights
+            .iter()
+            .filter(|s| s.obs.kind == ContactKind::Boat && !s.obs.friend)
+            .take(6)
+            .map(|s| {
+                let delta = Vec2::new(s.obs.dx, s.obs.dy);
+                serde_json::json!({
+                    "bearing": Angle::from(delta).to_degrees(),
+                    "dist": delta.length(),
+                    "level": s.obs.level,
+                    "health": s.obs.health,
+                })
+            })
+            .collect();
+        let coins: Vec<serde_json::Value> = sights
+            .iter()
+            .filter(|s| s.obs.kind == ContactKind::Collectible)
+            .take(6)
+            .map(|s| {
+                let delta = Vec2::new(s.obs.dx, s.obs.dy);
+                serde_json::json!({
+                    "bearing": Angle::from(delta).to_degrees(),
+                    "dist": delta.length(),
+                })
+            })
+            .collect();
+        let terrain: Vec<f32> = terrain_dist.to_vec();
+
+        serde_json::json!({
+            "heading": own.transform().direction.to_degrees(),
+            "speed": own.transform().velocity.to_mps(),
+            "maxSpeed": data.speed.to_mps(),
+            "health": Self::health_of(own, data),
+            "weaponsReady": own.reloads().iter().filter(|r| **r).count(),
+            "isSub": data.sub_kind == EntitySubKind::Submarine,
+            "submerged": own.altitude().is_submerged(),
+            "borderDist": (world_radius - own_position.length()).max(0.0),
+            "enemies": enemies,
+            "coins": coins,
+            "terrain": terrain,
+        })
+        .to_string()
     }
 
     /// Compact situation description for LLM/local-model prompts.
@@ -675,6 +815,7 @@ fn bridge_mode() -> Option<PilotMode> {
         "nn" => PilotMode::Nn,
         "llm" => PilotMode::Llm,
         "local-model" => PilotMode::LocalModel,
+        "script" => PilotMode::Script,
         _ => PilotMode::Manual,
     })
 }
@@ -709,4 +850,22 @@ fn bridge_request_decision(prompt: &str, local_model: bool) {
         &js_sys::JsString::from(prompt).into(),
         &JsValue::from_bool(local_model),
     );
+}
+
+/// Asks the pilot script for a decision (runs synchronously in JS; result via take()).
+fn bridge_request_script(obs_json: &str) {
+    use wasm_bindgen::JsCast;
+    let bridge = match bridge() {
+        Some(bridge) => bridge,
+        None => return,
+    };
+    let script = match js_sys::Reflect::get(&bridge, &js_sys::JsString::from("script")) {
+        Ok(script) => script,
+        Err(_) => return,
+    };
+    let script = match script.dyn_into::<js_sys::Function>() {
+        Ok(script) => script,
+        Err(_) => return,
+    };
+    let _ = script.call1(&bridge, &js_sys::JsString::from(obs_json).into());
 }

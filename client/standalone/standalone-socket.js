@@ -170,7 +170,7 @@
   window.WebSocket = FakeWebSocket;
   window.__mk48RealWebSocket = RealWebSocket; // kept for debugging/AI bridges
 
-  var bots = 30;
+  var bots = 64;
   try {
     var params = new URLSearchParams(window.location.search);
     var q = parseInt(params.get('bots'), 10);

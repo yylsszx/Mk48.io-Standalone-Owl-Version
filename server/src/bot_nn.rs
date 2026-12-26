@@ -65,6 +65,16 @@ pub fn take_reward_sink() -> HashMap<u32, f32> {
     std::mem::take(&mut *REWARD_SINK.lock().unwrap())
 }
 
+/// Generation of the policy checkpoint the fleet is currently using (0 = none).
+pub fn checkpoint_generation() -> u32 {
+    let active = ACTIVE_CHECKPOINT.lock().unwrap();
+    active
+        .as_ref()
+        .or(CHECKPOINT_PARSED.as_ref())
+        .map(|checkpoint| checkpoint.generation as u32)
+        .unwrap_or(0)
+}
+
 fn sink_reward(player_id: PlayerId, delta: f32) {
     if delta != 0.0 {
         let mut sink = REWARD_SINK.lock().unwrap();
@@ -78,6 +88,8 @@ pub struct NnBrain {
     agent: Option<Agent>,
     heading_target: Angle,
     velocity_target: Velocity,
+    /// Whether heading/velocity targets have been initialized from the boat's current state.
+    steered_yet: bool,
     submerging: bool,
     tick: u32,
     was_alive: bool,
@@ -94,6 +106,7 @@ impl Default for NnBrain {
             agent: None,
             heading_target: Angle::ZERO,
             velocity_target: Velocity::from_mps(0.0),
+            steered_yet: false,
             submerging: false,
             tick: 0,
             was_alive: false,
@@ -210,6 +223,15 @@ impl NnBrain {
         let own_speed = own_transform.velocity.to_mps();
         let own_velocity = own_transform.velocity.to_mps() * own_transform.direction.to_vec();
 
+        // Initialize steering from the boat's actual state: facing the same direction at
+        // cruise speed. (Starting at "north, dead in the water" made freshly spawned ships
+        // lurch and stall until the policy happened to pick a throttle action.)
+        if !self.steered_yet {
+            self.steered_yet = true;
+            self.heading_target = own_transform.direction;
+            self.velocity_target = data.speed * 0.8;
+        }
+
         // --- single pass over visible contacts ---
         let mut seen: Vec<(ObsContact, f32)> = Vec::new();
         let mut closest_enemy: Option<(U::Contact, f32)> = None;
@@ -251,7 +273,7 @@ impl NnBrain {
                 if let Some(last) = self.enemies.get(&id) {
                     let dealt = (last - enemy_health).max(0.0);
                     if dealt > 0.0 {
-                        self.reward(player_id, dealt);
+                        self.reward(player_id, dealt * 2.0);
                     }
                 }
                 still_alive.insert(id, enemy_health);
@@ -272,7 +294,7 @@ impl NnBrain {
         let mut kill_rewards = 0.0f32;
         for (id, last_health) in self.enemies.iter() {
             if !still_alive.contains_key(id) && *last_health < 0.35 {
-                kill_rewards += 4.0;
+                kill_rewards += 6.0;
             }
         }
         self.enemies = still_alive;
@@ -295,6 +317,14 @@ impl NnBrain {
             self.reward(player_id, (score - self.last_score) as f32 * 0.5);
         }
         self.last_score = score;
+
+        // Survival shaping plus a nudge away from the world border (border collisions were
+        // a common failure early in training).
+        self.reward(player_id, 0.01);
+        let border_distance = (update.world_radius() - own_position.length()).max(0.0);
+        if border_distance < 300.0 {
+            self.reward(player_id, -0.02);
+        }
 
         // Occasional upgrade, with full ambition (the policy decides how to fight; upgrades
         // keep the sea interesting as the game goes on).

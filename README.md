@@ -9,7 +9,7 @@ rebuilt as a **fully offline single-player game** with **neural-network ship AI*
 |---|---|---|
 | Game server | Native Rust binary + websockets | **Runs inside your browser** (compiled to wasm) |
 | Enemy AI | Heuristic | **Independent, self-improving neural networks** |
-| Your ship | Manual | Manual, **RL network**, **LLM**, or **local open-source model** |
+| Your ship | Manual | Manual, **RL network**, **editable script**, **LLM**, or **local open-source model** |
 | Network | Required | None — everything is local |
 
 ## Architecture
@@ -25,9 +25,13 @@ rebuilt as a **fully offline single-player game** with **neural-network ship AI*
   initialized from the embedded pre-trained population (`rl/checkpoints/best.bincode`) with a
   per-ship perturbation, which keeps learning from its own episodes while you play.
   The classic mk48 heuristic AI remains available at runtime (`bot_nn::set_bot_mode`).
-- `client/src/ai_pilot.rs` + `client/standalone/ai-bridge.js` — four pilot modes for your own
-  ship: manual (default), RL network, LLM (any OpenAI-compatible endpoint), and local model
-  (SmolLM2-135M-Instruct via transformers.js, downloaded on demand).
+- `client/src/ai_pilot.rs` + `client/standalone/ai-bridge.js` — five pilot modes for your own
+  ship: manual (default), RL network, an **editable JavaScript captain script** (gets a
+  structured JSON view of the situation ~2x/s; return an intent letter or a direct
+  `{steerToBearing, throttle, fire}` object), LLM (any OpenAI-compatible endpoint), and local
+  model (SmolLM2-135M-Instruct via transformers.js, downloaded on demand).
+- The default sea carries 64 AI ships at roughly twice the hosted-game density
+  (override with `?bots=N`).
 - `trainer/` — headless self-play trainer (population evolution, fitness from in-game
   rewards, baseline evaluation vs the classic AI). CI: `.github/workflows/train.yml`.
 
