@@ -151,8 +151,14 @@
       })
       .then(function (mod) {
         game = new mod.StandaloneGame(bots);
-        // Expose for tooling/AI bridges.
+        // Expose for tooling/AI bridges. Note: module-level wasm-bindgen functions live on
+        // the module (snake_case names), not on the StandaloneGame instance.
         window.__mk48Sim = game;
+        window.__mk48SimApi = {
+          setBotMode: mod.set_bot_mode,
+          botMode: mod.bot_mode,
+          checkpointGeneration: mod.nn_checkpoint_generation,
+        };
         window.__mk48SimTickHz = TICK_HZ;
         var queued = pendingSockets;
         pendingSockets = [];

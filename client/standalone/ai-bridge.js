@@ -235,8 +235,9 @@
   }
 
   function applyEnemyMode() {
-    if (window.__mk48Sim && window.__mk48Sim.setBotMode) {
-      window.__mk48Sim.setBotMode(config.enemyNeural ? 0 : 1);
+    var api = window.__mk48SimApi;
+    if (api && typeof api.setBotMode === 'function') {
+      api.setBotMode(config.enemyNeural ? 0 : 1);
     }
   }
 
