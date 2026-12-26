@@ -413,7 +413,7 @@ impl AiPilot {
         let mut fire_command = None;
         let mut aim_target = aim;
         if fire {
-            let enemies: Vec<&Contact> = sights_enemies(context);
+            let enemies: Vec<Contact> = sights_enemies(context);
             if let Some((index, aim_pos, _)) = best_firing_solution_client(own, data, &enemies) {
                 fire_command = Some(Fire {
                     armament_index: index,
@@ -696,11 +696,13 @@ fn bridge_request_decision(prompt: &str, local_model: bool) {
         Some(bridge) => bridge,
         None => return,
     };
-    let Ok(request) = js_sys::Reflect::get(&bridge, &js_sys::JsString::from("request")) else {
-        return;
+    let request = match js_sys::Reflect::get(&bridge, &js_sys::JsString::from("request")) {
+        Ok(request) => request,
+        Err(_) => return,
     };
-    let Ok(request) = request.dyn_into::<js_sys::Function>() else {
-        return;
+    let request = match request.dyn_into::<js_sys::Function>() {
+        Ok(request) => request,
+        Err(_) => return,
     };
     let _ = request.call2(
         &bridge,
