@@ -1,3 +1,6 @@
 [workspace]
+# resolver 2 is required so target-specific dependencies (e.g. the native-only common/server
+# feature) don't leak their features into wasm builds of the standalone crate.
+resolver = "2"
 members = ["*", "renderer2d/examples"]
 exclude = ["game_terraform", "js", "sprite_sheet_util", "target", "terraform", ".cargo", ".git"]
