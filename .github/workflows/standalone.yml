@@ -37,8 +37,8 @@ jobs:
 
       - name: Install wasm-bindgen-cli 0.2.83
         run: |
-          curl -sL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.83/wasm-bindgen-cli-0.2.83-x86_64-unknown-linux-musl.tar.gz | tar xz
-          sudo mv wasm-bindgen-cli-0.2.83-x86_64-unknown-linux-musl/wasm-bindgen /usr/local/bin/
+          curl -sL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.83/wasm-bindgen-0.2.83-x86_64-unknown-linux-musl.tar.gz | tar xz
+          sudo mv wasm-bindgen-0.2.83-x86_64-unknown-linux-musl/wasm-bindgen /usr/local/bin/
           wasm-bindgen --version
 
       - name: Build standalone simulation (wasm32)
