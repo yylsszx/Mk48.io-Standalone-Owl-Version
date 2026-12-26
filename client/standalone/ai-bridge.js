@@ -104,7 +104,8 @@
   // ---------------------------------------------------------------- local model
   var localPipe = null;
   var localLoading = false;
-  var LOCAL_MODEL = 'onnx-community/SmolLM2-135M-Instruct';
+  // Official transformers.js ONNX export of SmolLM2-135M-Instruct (Apache-2.0).
+  var LOCAL_MODEL = 'onnx-community/SmolLM2-135M-Instruct-ONNX-GQA';
 
   function ensureLocalModel() {
     if (localPipe || localLoading) return localPipe ? Promise.resolve(localPipe) : null;
@@ -114,7 +115,7 @@
       .then(function (mod) {
         mod.env.allowLocalModels = false;
         return mod.pipeline('text-generation', LOCAL_MODEL, {
-          dtype: 'q4',
+          dtype: 'q8',
           progress_callback: function (p) {
             if (p && p.status === 'progress' && p.total) {
               var pct = Math.round((p.loaded / p.total) * 100);
@@ -214,7 +215,7 @@
       '<input id="mk48-ai-model" placeholder="gpt-4o-mini">' +
       '<div class="status" id="mk48-ai-llm-status"></div>' +
       '<h4>Local model (SmolLM2-135M)</h4>' +
-      '<div class="row hint">Downloads ~110&nbsp;MB on first use, then runs fully offline in this tab.</div>' +
+      '<div class="row hint">Downloads ~140&nbsp;MB on first use, then runs fully offline in this tab.</div>' +
       '<button id="mk48-ai-load-local" style="width:100%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;' +
       'border-radius:4px;padding:5px;cursor:pointer">Preload local model</button>' +
       '<div class="status" id="mk48-ai-local-status">not loaded</div>' +
