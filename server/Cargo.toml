@@ -24,6 +24,7 @@ idalloc = "0.1"
 instant = { version = "=0.1.12" }
 lazy_static = "1"
 log = { version = "0.4", features = [ "release_max_level_info" ] }
+maybe_parallel_iterator = { version = "0.10.0", features = [] }
 rl = { path = "../rl" }
 noise = { version = "0.7", default-features = false }
 rand = "0.8"
