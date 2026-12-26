@@ -1,0 +1,20 @@
+[package]
+name = "trainer"
+version = "0.1.0"
+edition = "2021"
+authors = ["yylsszx"]
+license = "AGPL-3.0-or-later"
+description = "Headless self-play trainer for the mk48 neural ship policies."
+
+[dependencies]
+common = { path = "../common" }
+core_protocol = { path = "../engine/core_protocol" }
+game_server = { path = "../engine/game_server" }
+rl = { path = "../rl" }
+serde = "1.0"
+serde_json = "1.0"
+server = { path = "../server" }
+standalone = { path = "../engine/standalone" }
+
+[profile.release]
+debug = false

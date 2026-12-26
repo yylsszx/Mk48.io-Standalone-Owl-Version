@@ -32,6 +32,12 @@ static CHECKPOINT: &[u8] = include_bytes!("../../rl/checkpoints/best.bincode");
 
 lazy_static::lazy_static! {
     static ref CHECKPOINT_PARSED: Option<Checkpoint> = Checkpoint::from_bytes(CHECKPOINT);
+    /// Optional override of the embedded checkpoint (used by the trainer).
+    static ref ACTIVE_CHECKPOINT: std::sync::Mutex<Option<Checkpoint>> =
+        std::sync::Mutex::new(None);
+    /// Live fitness ledger used by the headless trainer: bot PlayerId -> accumulated reward.
+    static ref REWARD_SINK: std::sync::Mutex<HashMap<u32, f32>> =
+        std::sync::Mutex::new(HashMap::new());
 }
 
 /// Global bot brain mode: 0 = neural network, 1 = classic heuristic.
@@ -47,6 +53,23 @@ pub fn bot_mode() -> u8 {
 
 pub fn nn_bots_enabled() -> bool {
     bot_mode() == 0
+}
+
+/// Overrides the embedded checkpoint (trainer mode). Pass None to restore the embedded one.
+pub fn set_active_checkpoint(checkpoint: Option<Checkpoint>) {
+    *ACTIVE_CHECKPOINT.lock().unwrap() = checkpoint;
+}
+
+/// Reads and clears the accumulated trainer fitness ledger.
+pub fn take_reward_sink() -> HashMap<u32, f32> {
+    std::mem::take(&mut *REWARD_SINK.lock().unwrap())
+}
+
+fn sink_reward(player_id: PlayerId, delta: f32) {
+    if delta != 0.0 {
+        let mut sink = REWARD_SINK.lock().unwrap();
+        *sink.entry(player_id.0.get()).or_insert(0.0) += delta;
+    }
 }
 
 /// The neural ship brain.
@@ -111,9 +134,11 @@ impl NnBrain {
 
     fn init_agent(&mut self, player_id: PlayerId) {
         let seed = (player_id.0.get() as u64) | 0x5EED_0000_0000_0000;
-        if let Some(checkpoint) = CHECKPOINT_PARSED.as_ref() {
-            // Assign this ship its own policy from the pre-trained population, then perturb it
-            // so every ship remains an independent learner.
+        let active = ACTIVE_CHECKPOINT.lock().unwrap();
+        let checkpoint = active.as_ref().or(CHECKPOINT_PARSED.as_ref());
+        if let Some(checkpoint) = checkpoint {
+            // Assign this ship its own policy from the (pre-trained) population, then perturb
+            // it so every ship remains an independent learner.
             let index =
                 (player_id.0.get().saturating_sub(2)) as usize % checkpoint.population.len();
             if let Some(mut policy) = checkpoint.policy(index) {
@@ -126,6 +151,12 @@ impl NnBrain {
         // No (valid) checkpoint: each ship still gets its own random network, so the
         // in-browser self-reinforcement has something to climb from.
         self.agent = Some(Agent::random(seed));
+    }
+
+    /// Records reward both into this agent's episode and (for the trainer) the global ledger.
+    fn reward(&mut self, player_id: PlayerId, delta: f32) {
+        self.agent.as_mut().unwrap().reward(delta);
+        sink_reward(player_id, delta);
     }
 
     fn health_of<U: ContactTrait>(contact: &U, data: &EntityData) -> f32 {
@@ -155,8 +186,8 @@ impl NnBrain {
                 // Dead or not yet spawned: settle the episode, then respawn.
                 if self.was_alive {
                     self.was_alive = false;
+                    self.reward(player_id, -6.0);
                     if let Some(agent) = self.agent.as_mut() {
-                        agent.reward(-6.0);
                         agent.end_episode(&self.learn);
                     }
                     self.last_own_health = None;
@@ -220,7 +251,7 @@ impl NnBrain {
                 if let Some(last) = self.enemies.get(&id) {
                     let dealt = (last - enemy_health).max(0.0);
                     if dealt > 0.0 {
-                        self.agent.as_mut().unwrap().reward(dealt);
+                        self.reward(player_id, dealt);
                     }
                 }
                 still_alive.insert(id, enemy_health);
@@ -238,18 +269,22 @@ impl NnBrain {
         }
 
         // Reward enemies that sank since the last tick.
+        let mut kill_rewards = 0.0f32;
         for (id, last_health) in self.enemies.iter() {
             if !still_alive.contains_key(id) && *last_health < 0.35 {
-                self.agent.as_mut().unwrap().reward(4.0);
+                kill_rewards += 4.0;
             }
         }
         self.enemies = still_alive;
+        if kill_rewards > 0.0 {
+            self.reward(player_id, kill_rewards);
+        }
 
         // Own health shaping.
         if let Some(last) = self.last_own_health {
             let drop = (last - health).max(0.0);
             if drop > 0.0 {
-                self.agent.as_mut().unwrap().reward(-drop * 3.0);
+                self.reward(player_id, -drop * 3.0);
             }
         }
         self.last_own_health = Some(health);
@@ -257,10 +292,7 @@ impl NnBrain {
         // Score shaping (collectibles, kills and upgrades all move the score).
         let score = update.score();
         if score > self.last_score {
-            self.agent
-                .as_mut()
-                .unwrap()
-                .reward((score - self.last_score) as f32 * 0.5);
+            self.reward(player_id, (score - self.last_score) as f32 * 0.5);
         }
         self.last_score = score;
 

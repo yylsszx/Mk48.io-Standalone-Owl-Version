@@ -48,6 +48,8 @@ use std::f32::consts::PI;
 pub struct Mk48Game {
     /// Mk48 specific camera.
     pub mk48_camera: Mk48Camera,
+    /// AI pilot for the player's own ship (manual by default).
+    pub ai_pilot: crate::ai_pilot::AiPilot,
     /// Game's camera.
     pub camera: Camera2d,
     /// For rendering.
@@ -191,6 +193,7 @@ impl GameClient for Mk48Game {
 
         Ok(Self {
             mk48_camera,
+            ai_pilot: crate::ai_pilot::AiPilot::default(),
             camera,
             render_chain,
             first_control: false,
@@ -450,6 +453,9 @@ impl GameClient for Mk48Game {
     }
 
     fn tick(&mut self, elapsed_seconds: f32, context: &mut Context<Self>) {
+        // AI pilot for the player's own ship (no-op in manual mode).
+        self.ai_pilot.update(elapsed_seconds, context);
+
         let mut frame = self.render_chain.begin(context.client.time_seconds);
         let (renderer, shadow_layer) = frame.draw();
         let layer = &mut shadow_layer.inner;

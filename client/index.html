@@ -31,9 +31,11 @@
     <!-- Standalone (single-player) simulation + in-page websocket shim. The two standalone.* files
          are built from engine/standalone by CI before the client is bundled. -->
     <link data-trunk rel="copy-file" href="standalone/standalone-socket.js"/>
+    <link data-trunk rel="copy-file" href="standalone/ai-bridge.js"/>
     <link data-trunk rel="copy-file" href="standalone/standalone.js"/>
     <link data-trunk rel="copy-file" href="standalone/standalone_bg.wasm"/>
     <script src="/standalone-socket.js"></script>
+    <script src="/ai-bridge.js" defer></script>
 </head>
 <body style="background-color: #003474;">
 

@@ -160,6 +160,11 @@ impl Standalone {
         self.outbox.pop_front()
     }
 
+    /// Drops all outgoing messages (headless training doesn't need a client).
+    pub fn discard_updates(&mut self) {
+        self.outbox.clear();
+    }
+
     /// Number of pending outgoing messages.
     pub fn pending(&self) -> usize {
         self.outbox.len()

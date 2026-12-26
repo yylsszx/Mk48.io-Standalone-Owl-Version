@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// AI bridge & panel for the standalone mk48 build.
+//
+// - Panel (bottom-right): pick who steers YOUR ship — manual / RL network / LLM / local
+//   open-source model — and switch the enemy fleet between neural and classic AI.
+// - window.__mk48Ai: polled by the Rust client (ai_pilot.rs):
+//     .mode          -> 'manual' | 'nn' | 'llm' | 'local-model'
+//     .request(prompt, useLocal)  -> starts an async decision
+//     .take()        -> latest decision letter ('A'-'H') or null
+// - LLM mode talks to any OpenAI-compatible /chat/completions endpoint (endpoint + key + model
+//   configured in the panel, stored only in this browser's localStorage).
+// - Local model mode lazily downloads SmolLM2-135M-Instruct (ONNX int4, ~110 MB) from
+//   HuggingFace and runs it in-browser via transformers.js.
+
+(function () {
+  'use strict';
+
+  var LS_KEY = '__mk48_ai_config_v1';
+  var DEFAULTS = {
+    mode: 'manual',
+    endpoint: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+    enemyNeural: true,
+  };
+  var config = load();
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (raw) return Object.assign({}, DEFAULTS, JSON.parse(raw));
+    } catch (e) { /* ignore */ }
+    return Object.assign({}, DEFAULTS);
+  }
+
+  function save() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(config)); } catch (e) { /* ignore */ }
+  }
+
+  // ---------------------------------------------------------------- bridge api
+  var latest = null; // latest decision letter
+
+  window.__mk48Ai = {
+    get mode() { return config.mode; },
+    request: function (prompt, useLocal) {
+      if (useLocal) localDecide(prompt);
+      else llmDecide(prompt);
+    },
+    take: function () {
+      var value = latest;
+      latest = null;
+      return value;
+    },
+  };
+
+  function firstLetter(text) {
+    if (typeof text !== 'string') return null;
+    var match = text.toUpperCase().match(/\b([A-H])\b/);
+    if (match) return match[1];
+    match = text.toUpperCase().match(/([A-H])/);
+    return match ? match[1] : null;
+  }
+
+  // ---------------------------------------------------------------- LLM mode
+  var llmBusy = false;
+
+  function llmDecide(prompt) {
+    if (llmBusy) return;
+    llmBusy = true;
+    setStatus('llm', 'asking ' + config.model + '…');
+    fetch(config.endpoint.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + config.apiKey,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens: 8,
+        temperature: 0.2,
+      }),
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var content =
+          (data.choices && data.choices[0] && data.choices[0].message &&
+            data.choices[0].message.content) ||
+          '';
+        latest = firstLetter(content);
+        setStatus('llm', latest ? 'LLM chose ' + latest : 'LLM reply unrecognized');
+      })
+      .catch(function (e) {
+        latest = null;
+        setStatus('llm', 'LLM error: ' + e.message);
+      })
+      .then(function () { llmBusy = false; });
+  }
+
+  // ---------------------------------------------------------------- local model
+  var localPipe = null;
+  var localLoading = false;
+  var LOCAL_MODEL = 'onnx-community/SmolLM2-135M-Instruct';
+
+  function ensureLocalModel() {
+    if (localPipe || localLoading) return localPipe ? Promise.resolve(localPipe) : null;
+    localLoading = true;
+    setStatus('local', 'downloading model…');
+    return import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5')
+      .then(function (mod) {
+        mod.env.allowLocalModels = false;
+        return mod.pipeline('text-generation', LOCAL_MODEL, {
+          dtype: 'q4',
+          progress_callback: function (p) {
+            if (p && p.status === 'progress' && p.total) {
+              var pct = Math.round((p.loaded / p.total) * 100);
+              if (pct % 10 === 0) setStatus('local', 'loading model ' + pct + '%');
+            }
+          },
+        });
+      })
+      .then(function (pipe) {
+        localPipe = pipe;
+        localLoading = false;
+        setStatus('local', 'model ready (in-browser)');
+        return pipe;
+      })
+      .catch(function (e) {
+        localLoading = false;
+        setStatus('local', 'model failed: ' + e.message);
+        return null;
+      });
+  }
+
+  function localDecide(prompt) {
+    ensureLocalModel().then(function (pipe) {
+      if (!pipe) { latest = null; return; }
+      pipe([{ role: 'user', content: prompt }], { max_new_tokens: 6, do_sample: false })
+        .then(function (out) {
+          var text = '';
+          try {
+            if (Array.isArray(out) && out[0]) {
+              var gen = out[0].generated_text;
+              if (typeof gen === 'string') text = gen;
+              else if (Array.isArray(gen)) text = gen[gen.length - 1].content || '';
+            }
+          } catch (e) { /* ignore */ }
+          latest = firstLetter(text);
+          setStatus('local', latest ? 'model chose ' + latest : 'model reply unrecognized');
+        })
+        .catch(function (e) {
+          latest = null;
+          setStatus('local', 'model error: ' + e.message);
+        });
+    });
+  }
+
+  // ---------------------------------------------------------------- panel
+  var panel = null;
+  var statusEls = {};
+
+  function setStatus(which, text) {
+    if (statusEls[which]) statusEls[which].textContent = text;
+  }
+
+  function applyEnemyMode() {
+    if (window.__mk48Sim && window.__mk48Sim.setBotMode) {
+      window.__mk48Sim.setBotMode(config.enemyNeural ? 0 : 1);
+    }
+  }
+
+  function buildPanel() {
+    var style = document.createElement('style');
+    style.textContent =
+      '#mk48-ai-btn{position:fixed;right:12px;bottom:12px;z-index:9990;background:#0a2a52;color:#cfe6ff;' +
+      'border:1px solid #2a5a9a;border-radius:8px;padding:6px 12px;font:600 14px sans-serif;cursor:pointer}' +
+      '#mk48-ai-panel{position:fixed;right:12px;bottom:52px;z-index:9991;background:rgba(6,22,42,.96);color:#e8f2ff;' +
+      'border:1px solid #2a5a9a;border-radius:10px;padding:14px;width:300px;font:13px sans-serif;display:none}' +
+      '#mk48-ai-panel.open{display:block}' +
+      '#mk48-ai-panel h4{margin:2px 0 8px;font-size:14px}' +
+      '#mk48-ai-panel .row{margin:6px 0}' +
+      '#mk48-ai-panel select,#mk48-ai-panel input{width:100%;box-sizing:border-box;background:#0a2a52;color:#e8f2ff;' +
+      'border:1px solid #2a5a9a;border-radius:4px;padding:4px 6px;font:12px sans-serif}' +
+      '#mk48-ai-panel .status{margin-top:4px;font-size:11px;color:#8fb6dd;min-height:14px}' +
+      '#mk48-ai-panel .hint{font-size:11px;color:#7ea6cc}' +
+      '#mk48-ai-panel label{display:block;margin:4px 0 2px;font-size:12px;color:#bcd8f5}';
+    document.head.appendChild(style);
+
+    var button = document.createElement('button');
+    button.id = 'mk48-ai-btn';
+    button.textContent = '🤖 AI';
+    button.onclick = function () { panel.classList.toggle('open'); };
+
+    panel = document.createElement('div');
+    panel.id = 'mk48-ai-panel';
+    panel.innerHTML =
+      '<h4>Your pilot</h4>' +
+      '<div class="row"><select id="mk48-ai-mode">' +
+      '  <option value="manual">Manual (you steer)</option>' +
+      '  <option value="nn">RL neural network</option>' +
+      '  <option value="llm">LLM (API endpoint)</option>' +
+      '  <option value="local-model">Local open-source model</option>' +
+      '</select></div>' +
+      '<h4>LLM settings</h4>' +
+      '<label>Endpoint (OpenAI-compatible)</label>' +
+      '<input id="mk48-ai-endpoint" placeholder="https://api.openai.com/v1">' +
+      '<label>API key (stays in this browser)</label>' +
+      '<input id="mk48-ai-key" type="password" placeholder="sk-…">' +
+      '<label>Model</label>' +
+      '<input id="mk48-ai-model" placeholder="gpt-4o-mini">' +
+      '<div class="status" id="mk48-ai-llm-status"></div>' +
+      '<h4>Local model (SmolLM2-135M)</h4>' +
+      '<div class="row hint">Downloads ~110&nbsp;MB on first use, then runs fully offline in this tab.</div>' +
+      '<button id="mk48-ai-load-local" style="width:100%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;' +
+      'border-radius:4px;padding:5px;cursor:pointer">Preload local model</button>' +
+      '<div class="status" id="mk48-ai-local-status">not loaded</div>' +
+      '<h4>Enemy fleet</h4>' +
+      '<div class="row"><select id="mk48-ai-enemy">' +
+      '  <option value="neural">Neural networks (self-learning)</option>' +
+      '  <option value="classic">Classic mk48 AI</option>' +
+      '</select></div>';
+
+    document.body.appendChild(button);
+    document.body.appendChild(panel);
+
+    var modeSel = panel.querySelector('#mk48-ai-mode');
+    var enemySel = panel.querySelector('#mk48-ai-enemy');
+    var endpointInput = panel.querySelector('#mk48-ai-endpoint');
+    var keyInput = panel.querySelector('#mk48-ai-key');
+    var modelInput = panel.querySelector('#mk48-ai-model');
+    statusEls.llm = panel.querySelector('#mk48-ai-llm-status');
+    statusEls.local = panel.querySelector('#mk48-ai-local-status');
+
+    modeSel.value = config.mode;
+    enemySel.value = config.enemyNeural ? 'neural' : 'classic';
+    endpointInput.value = config.endpoint;
+    keyInput.value = config.apiKey;
+    modelInput.value = config.model;
+
+    modeSel.onchange = function () { config.mode = modeSel.value; save(); };
+    enemySel.onchange = function () {
+      config.enemyNeural = enemySel.value === 'neural';
+      save();
+      applyEnemyMode();
+    };
+    endpointInput.onchange = function () { config.endpoint = endpointInput.value.trim() || DEFAULTS.endpoint; save(); };
+    keyInput.onchange = function () { config.apiKey = keyInput.value.trim(); save(); };
+    modelInput.onchange = function () { config.model = modelInput.value.trim() || DEFAULTS.model; save(); };
+    panel.querySelector('#mk48-ai-load-local').onclick = function () { ensureLocalModel(); };
+
+    // Once the simulation is ready, apply the remembered enemy fleet mode.
+    function pollSim() {
+      if (window.__mk48Sim) { applyEnemyMode(); return; }
+      setTimeout(pollSim, 500);
+    }
+    pollSim();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', buildPanel);
+  } else {
+    buildPanel();
+  }
+})();

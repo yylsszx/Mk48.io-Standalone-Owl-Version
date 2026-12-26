@@ -1,0 +1,40 @@
+name: RL Training
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Training minutes"
+        required: false
+        default: "25"
+  schedule:
+    # Optional nightly top-up run (UTC 03:10), keeps policies improving.
+    - cron: "10 3 * * *"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust nightly-2022-08-14
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly-2022-08-14 --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Train
+        working-directory: trainer
+        run: |
+          cargo run --release -- --minutes "${{ github.event.inputs.minutes || '25' }}" --population 12 --episodes 8 --bots 24 --episode-ticks 900 --threads 4 --out ../trained.bincode
+
+      - name: Upload trained checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: trained-checkpoint
+          path: trained.bincode
+          if-no-files-found: error

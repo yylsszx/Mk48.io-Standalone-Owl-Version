@@ -14,6 +14,7 @@
 use crate::game::Mk48Game;
 use crate::ui::{Mk48Route, Mk48Ui};
 
+mod ai_pilot;
 mod animation;
 mod armament;
 mod audio;
