@@ -31,7 +31,13 @@ rebuilt as a **fully offline single-player game** with **neural-network ship AI*
   `{steerToBearing, throttle, fire}` object), LLM (any OpenAI-compatible endpoint), and local
   model (SmolLM2-135M-Instruct via transformers.js, downloaded on demand).
 - The default sea carries 64 AI ships at roughly twice the hosted-game density
-  (override with `?bots=N`).
+  (override with `?bots=N`), and a **brutal war escalation system**: as the battle rages,
+  reinforcement fleets arrive at ever-higher tiers (patrol boats → destroyers → cruisers →
+  battleship armada). Sinking bigger ships pays bigger loot, so your own fleet grows with
+  the war.
+- Adjustable battle speed (0.5x / 1x / 2x / 3x) from the AI panel, `?speed=N`, or
+  localStorage.
+- The trainer rotates through all four war phases so policies learn to fight at every tier.
 - `trainer/` — headless self-play trainer (population evolution, fitness from in-game
   rewards, baseline evaluation vs the classic AI). CI: `.github/workflows/train.yml`.
 

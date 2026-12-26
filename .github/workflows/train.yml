@@ -17,7 +17,7 @@ env:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
 
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +30,13 @@ jobs:
       - name: Train
         working-directory: trainer
         run: |
-          cargo run --release -- --minutes "${{ github.event.inputs.minutes || '40' }}" --population 12 --episodes 16 --bots 24 --episode-ticks 1200 --threads 4 --out ../trained.bincode
+          cargo run --release -- --minutes "${{ github.event.inputs.minutes || '40' }}" --population 20 --episodes 24 --bots 24 --episode-ticks 1200 --threads 4 --out ../trained.bincode
 
-      - name: Upload trained checkpoint
+      - name: Upload trained checkpoint + report
         uses: actions/upload-artifact@v4
         with:
           name: trained-checkpoint
-          path: trained.bincode
+          path: |
+            trained.bincode
+            report.json
           if-no-files-found: error

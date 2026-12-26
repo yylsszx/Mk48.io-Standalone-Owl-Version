@@ -43,6 +43,30 @@ lazy_static::lazy_static! {
 /// Global bot brain mode: 0 = neural network, 1 = classic heuristic.
 static BOT_MODE: AtomicU8 = AtomicU8::new(0);
 
+/// The brutal war system: as the battle rages, the war phase escalates and reinforcement
+/// fleets arrive at ever-higher tiers. The standalone driver advances the phase by match
+/// time; the trainer pins it per episode. Thread-local so parallel training episodes each
+/// wage their own war.
+thread_local! {
+    static WAR_PHASE: std::cell::Cell<u8> = std::cell::Cell::new(0);
+}
+
+/// Spawn score granted to reinforcement bots per war phase (level gate for the fleet mix).
+const WAR_SPAWN_SCORES: [u32; 4] = [0, 160, 420, 1000];
+
+pub fn set_war_phase(phase: u8) {
+    WAR_PHASE.with(|phase_cell| phase_cell.set(phase.min(3)));
+}
+
+pub fn war_phase() -> u8 {
+    WAR_PHASE.with(|phase_cell| phase_cell.get())
+}
+
+/// Score reinforcement bots bring with them into the battle.
+pub fn war_spawn_score() -> u32 {
+    WAR_SPAWN_SCORES[war_phase() as usize]
+}
+
 pub fn set_bot_mode(mode: u8) {
     BOT_MODE.store(mode.min(1), Ordering::Relaxed);
 }
@@ -115,7 +139,7 @@ impl Default for NnBrain {
             enemies: HashMap::new(),
             learn: LearnConfig {
                 explore: true,
-                temperature: 0.8,
+                temperature: 0.55,
                 ..LearnConfig::default()
             },
         }
@@ -328,7 +352,7 @@ impl NnBrain {
 
         // Occasional upgrade, with full ambition (the policy decides how to fight; upgrades
         // keep the sea interesting as the game goes on).
-        if self.tick % 50 == 0 && rng.gen_bool(0.3) {
+        if self.tick % 25 == 0 && rng.gen_bool(0.6) {
             if let Some(command) = choose_upgrade(boat_type, score, u8::MAX, &mut rng) {
                 return BotAction::Some(command);
             }

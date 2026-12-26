@@ -78,9 +78,10 @@ impl Bot {
     }
 }
 
-/// Chooses a boat type for a fresh bot spawn.
+/// Chooses a boat type for a fresh bot spawn: random among the types the current war phase
+/// can field (early phases: patrol boats; late phases: battleship fleets).
 pub(crate) fn choose_spawn(rng: &mut ThreadRng) -> EntityType {
-    EntityType::spawn_options(0, true)
+    EntityType::spawn_options(crate::bot_nn::war_spawn_score(), true)
         .choose(rng)
         .expect("there must be at least one entity type to spawn as")
 }

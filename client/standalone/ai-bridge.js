@@ -241,6 +241,33 @@
     }
   }
 
+  function mountWarBanner() {
+    if (document.getElementById('mk48-war-banner')) return;
+    var style = document.createElement('style');
+    style.textContent =
+      '#mk48-war-banner{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9990;' +
+      'background:rgba(6,22,42,.85);color:#ffd27a;border:1px solid #7a4a1a;border-radius:8px;' +
+      'padding:4px 16px;font:700 13px sans-serif;letter-spacing:1px;pointer-events:none;white-space:nowrap}' +
+      '#mk48-war-banner.phase3{color:#ff7a6a;border-color:#a0342a;animation:mk48war 1.2s infinite alternate}' +
+      '@keyframes mk48war{from{box-shadow:0 0 4px rgba(255,80,40,.4)}to{box-shadow:0 0 14px rgba(255,80,40,.85)}}';
+    document.head.appendChild(style);
+    var banner = document.createElement('div');
+    banner.id = 'mk48-war-banner';
+    banner.textContent = '\u2694 WAR PHASE 0 \u2014 PATROL BOATS';
+    document.documentElement.appendChild(banner);
+    var lastPhase = -1;
+    setInterval(function () {
+      var api = window.__mk48SimApi;
+      if (!api || typeof api.warPhase !== 'function') return;
+      var phase = api.warPhase();
+      if (phase === lastPhase) return;
+      lastPhase = phase;
+      var name = api.warPhaseName ? api.warPhaseName() : '';
+      banner.textContent = '\u2694 WAR PHASE ' + phase + ' \u2014 ' + name;
+      banner.className = phase >= 3 ? 'phase3' : '';
+    }, 1000);
+  }
+
   function mountPanel() {
     // Mount on <html> (not <body>): the game's yew renderer clears the body when it mounts,
     // which would remove a body-level panel.
@@ -317,7 +344,7 @@
       '<button id="mk48-ai-load-local" style="width:100%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;' +
       'border-radius:4px;padding:5px;cursor:pointer">Preload local model</button>' +
       '<div class="status" id="mk48-ai-local-status">not loaded</div>' +
-      '<h4>Enemy fleet</h4>' +
+      '<h4>Battle speed</h4>' +      '<div class="row"><button class="mk48-ai-speed" data-speed="0.5" style="width:23%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">0.5\u00d7</button>' +      '<button class="mk48-ai-speed" data-speed="1" style="width:23%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">1\u00d7</button>' +      '<button class="mk48-ai-speed" data-speed="2" style="width:23%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">2\u00d7</button>' +      '<button class="mk48-ai-speed" data-speed="3" style="width:23%;background:#0a2a52;color:#cfe6ff;border:1px solid #2a5a9a;border-radius:4px;padding:5px;cursor:pointer">3\u00d7</button></div>' +      '<h4>Enemy fleet</h4>' +
       '<div class="row"><select id="mk48-ai-enemy">' +
       '  <option value="neural">Neural networks (self-learning)</option>' +
       '  <option value="classic">Classic mk48 AI</option>' +
@@ -370,6 +397,24 @@
     statusEls.script.textContent = scriptFn ? 'script ready' : 'script error: ' + scriptError;
     panel.querySelector('#mk48-ai-load-local').onclick = function () { ensureLocalModel(); };
 
+    function markSpeedButtons() {
+      var current = window.__mk48Speed || 1;
+      panel.querySelectorAll('.mk48-ai-speed').forEach(function (button) {
+        var active = Math.abs(parseFloat(button.dataset.speed) - current) < 0.01;
+        button.style.borderColor = active ? '#ff9c3f' : '#2a5a9a';
+        button.style.fontWeight = active ? '700' : '400';
+      });
+    }
+    panel.querySelectorAll('.mk48-ai-speed').forEach(function (button) {
+      button.onclick = function () {
+        var speed = parseFloat(button.dataset.speed);
+        window.__mk48Speed = speed;
+        try { localStorage.setItem('__mk48_speed', String(speed)); } catch (e) { /* ignore */ }
+        markSpeedButtons();
+      };
+    });
+    markSpeedButtons();
+
     // Once the simulation is ready, apply the remembered enemy fleet mode.
     function pollSim() {
       if (window.__mk48Sim) { applyEnemyMode(); return; }
@@ -382,6 +427,7 @@
   // manages <body>, so the panel lives on <html> and re-attaches if ever removed).
   function start() {
     mountPanel();
+    mountWarBanner();
     var reattach = setInterval(function () {
       if (document.getElementById('mk48-ai-btn')) {
         clearInterval(reattach);

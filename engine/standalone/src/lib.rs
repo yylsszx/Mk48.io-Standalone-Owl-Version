@@ -27,9 +27,34 @@ use std::sync::Arc;
 /// Length of one simulation tick in seconds (matches `Server::TICK_PERIOD_SECS`).
 pub const TICK_SECS: f32 = Ticks::PERIOD_SECS;
 
+/// The brutal war system's escalation schedule: phase by match time (ticks).
+/// Phase 0: patrol boats (0-2 min) — 1: destroyers (2-5 min) — 2: cruisers (5-10 min) —
+/// 3: battleship & carrier fleets (10 min onward, forever).
+pub fn war_phase_for_tick(tick: u64) -> u8 {
+    if tick >= 6000 {
+        3
+    } else if tick >= 3000 {
+        2
+    } else if tick >= 1200 {
+        1
+    } else {
+        0
+    }
+}
+
+/// How the war escalation phase is determined.
+#[derive(Clone, Copy)]
+pub enum WarMode {
+    /// Escalate by match time (the browser game).
+    Escalate,
+    /// Pin to a fixed phase (trainer episodes).
+    Fixed(u8),
+}
+
 /// The standalone game: one local player (optionally AI-piloted) plus a population of
 /// independently AI-controlled boats.
 pub struct Standalone {
+    war_mode: WarMode,
     service: Server,
     players: PlayerRepo<Server>,
     context: Context<Server>,
@@ -72,6 +97,7 @@ impl Standalone {
         service.player_joined(&local, &players);
 
         Self {
+            war_mode: WarMode::Escalate,
             service,
             players,
             context: new_context(ArenaId(NonZeroU32::new(1).unwrap())),
@@ -183,6 +209,15 @@ impl Standalone {
         self.bot_quota
     }
 
+    /// Sets the war escalation mode (trainer pins a fixed phase per episode).
+    pub fn set_war_mode(&mut self, mode: WarMode) {
+        self.war_mode = mode;
+        server::bot_nn::set_war_phase(match mode {
+            WarMode::Escalate => war_phase_for_tick(self.tick_count),
+            WarMode::Fixed(phase) => phase,
+        });
+    }
+
     /// The local player's tuple.
     pub fn local_player(&self) -> &Arc<PlayerTuple<Server>> {
         &self.local
@@ -196,6 +231,13 @@ impl Standalone {
         if self.tick_count == 1 {
             self.begin_session();
         }
+
+        // Advance the war escalation phase.
+        let phase = match self.war_mode {
+            WarMode::Escalate => war_phase_for_tick(self.tick_count),
+            WarMode::Fixed(phase) => phase,
+        };
+        server::bot_nn::set_war_phase(phase);
 
         // Spawn/de-spawn bots to meet the quota.
         self.bots.update_count(&mut self.service, &mut self.players);
@@ -333,5 +375,22 @@ pub mod wasm {
     #[wasm_bindgen]
     pub fn nn_checkpoint_generation() -> u32 {
         server::bot_nn::checkpoint_generation()
+    }
+
+    /// Current war escalation phase (0-3).
+    #[wasm_bindgen]
+    pub fn war_phase() -> u8 {
+        server::bot_nn::war_phase()
+    }
+
+    /// Current war escalation phase name.
+    #[wasm_bindgen]
+    pub fn war_phase_name() -> String {
+        match server::bot_nn::war_phase() {
+            0 => String::from("PATROL BOATS"),
+            1 => String::from("DESTROYER FLEETS"),
+            2 => String::from("CRUISER SQUADRONS"),
+            _ => String::from("BATTLESHIP ARMADA"),
+        }
     }
 }

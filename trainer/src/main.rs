@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let minutes: f32 = arg(&args, "--minutes", 20.0);
-    let population_size: usize = arg(&args, "--population", 12);
-    let episodes_per_generation: usize = arg(&args, "--episodes", 16);
+    let population_size: usize = arg(&args, "--population", 20);
+    let episodes_per_generation: usize = arg(&args, "--episodes", 24);
     let bots_per_episode: usize = arg(&args, "--bots", 24);
     let episode_ticks: u32 = arg(&args, "--episode-ticks", 1200);
     let threads: usize = arg(&args, "--threads", 4).max(1);
@@ -57,6 +57,7 @@ fn main() {
     let mut generation: u64 = 0;
     let mut rng = Rng::new(0xC0FFEE);
     let mut best_ever = f32::MIN;
+    let mut history: Vec<(u64, f32, f32)> = Vec::new();
 
     while start.elapsed() < budget {
         generation += 1;
@@ -98,6 +99,7 @@ fn main() {
         let best = fitness[order[0]];
         let mean: f32 = fitness.iter().sum::<f32>() / population_size as f32;
         best_ever = best_ever.max(best);
+        history.push((generation, best, mean));
         println!(
             "gen {:4} | best {:8.2} | mean {:8.2} | sigma {:.3} | {:.0} sim-seconds/sec | elapsed {:.0}s",
             generation,
@@ -131,8 +133,9 @@ fn main() {
         population = next;
 
         // Save a checkpoint periodically and when close to the time budget.
-        if generation % 5 == 0 || start.elapsed() + Duration::from_secs(60) > budget {
+        if generation % 5 == 0 || start.elapsed() + Duration::from_secs(120) > budget {
             save_checkpoint(&population, generation, &out_path);
+            save_report(&history, &out_path);
         }
     }
 
@@ -141,6 +144,7 @@ fn main() {
     println!("eval: best NN pilot vs heuristic bots, mean score over 4 episodes: {}", eval);
 
     save_checkpoint(&population, generation, &out_path);
+    save_report(&history, &out_path);
     println!(
         "trainer: finished {} generations in {:.0}s (best-ever fitness {:.1}); checkpoint at {}",
         generation,
@@ -166,7 +170,8 @@ fn arg_str(args: &[String], name: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-/// Runs `episodes` episodes split across `threads` worker threads.
+/// Runs `episodes` episodes split across `threads` worker threads, rotating through all war
+/// phases so policies learn to fight at every tier of the war.
 fn run_episodes(episodes: usize, bots: usize, episode_ticks: u32, threads: usize) {
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
@@ -175,6 +180,7 @@ fn run_episodes(episodes: usize, bots: usize, episode_ticks: u32, threads: usize
                     let mut episode = worker;
                     while episode < episodes {
                         let mut sim = Standalone::new(bots);
+                        sim.set_war_mode(standalone::WarMode::Fixed((episode % 4) as u8));
                         for _ in 0..episode_ticks {
                             sim.advance(TICK_SECS, 1);
                             sim.discard_updates();
@@ -191,6 +197,18 @@ fn run_episodes(episodes: usize, bots: usize, episode_ticks: u32, threads: usize
 }
 
 /// Saves the population (best first).
+fn save_report(history: &[(u64, f32, f32)], path: &PathBuf) {
+    let report = serde_json::json!({
+        "generations": history.iter().map(|(g, _, _)| g).collect::<Vec<_>>(),
+        "best": history.iter().map(|(_, b, _)| b).collect::<Vec<_>>(),
+        "mean": history.iter().map(|(_, _, m)| m).collect::<Vec<_>>(),
+    });
+    let _ = std::fs::write(
+        path.with_file_name("report.json"),
+        serde_json::to_string_pretty(&report).unwrap_or_default(),
+    );
+}
+
 fn save_checkpoint(population: &[Mlp], generation: u64, path: &PathBuf) {
     let checkpoint = Checkpoint {
         population: population.iter().map(|p| p.to_bytes().unwrap()).collect(),
@@ -217,6 +235,7 @@ fn evaluate_best_vs_heuristic(best: &Mlp, bots: usize, ticks: u32) -> u32 {
         note: String::from("eval"),
     }));
     bot_nn::set_bot_mode(1); // classic heuristic enemies
+    bot_nn::set_war_phase(3); // the full battleship armada
 
     let local_id = PlayerId::SOLO_OFFLINE;
     let mut scores = Vec::new();

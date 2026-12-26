@@ -96,6 +96,12 @@ impl GameArenaService for Server {
                 highest_level_score
             };
         }
+        // Brutal war system: reinforcement bots re-enter the battle at the current war
+        // tier (in release builds; the debug block above is for testing variety).
+        #[cfg(not(debug_assertions))]
+        if player.is_bot() {
+            player.score = crate::bot_nn::war_spawn_score();
+        }
     }
 
     fn player_command(

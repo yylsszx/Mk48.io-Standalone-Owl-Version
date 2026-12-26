@@ -132,7 +132,8 @@
       var dt = Math.min((now - tick.last) / 1000, MAX_DT);
       tick.last = now;
       try {
-        game.advance(dt);
+        // Adjustable battle speed (panel buttons / ?speed= / localStorage).
+        game.advance(dt * battleSpeed());
         pumpAll();
       } catch (e) {
         console.error('[standalone] simulation error', e);
@@ -141,6 +142,11 @@
     requestAnimationFrame(tick);
   }
   tick.last = performance.now();
+
+  function battleSpeed() {
+    var speed = window.__mk48Speed;
+    return typeof speed === 'number' && speed > 0 ? speed : 1;
+  }
 
   function boot(bots) {
     import('/standalone.js')
@@ -158,6 +164,8 @@
           setBotMode: mod.set_bot_mode,
           botMode: mod.bot_mode,
           checkpointGeneration: mod.nn_checkpoint_generation,
+          warPhase: mod.war_phase,
+          warPhaseName: mod.war_phase_name,
         };
         window.__mk48SimTickHz = TICK_HZ;
         var queued = pendingSockets;
@@ -177,13 +185,21 @@
   window.__mk48RealWebSocket = RealWebSocket; // kept for debugging/AI bridges
 
   var bots = 64;
+  var speed = 1;
   try {
     var params = new URLSearchParams(window.location.search);
     var q = parseInt(params.get('bots'), 10);
-    if (Number.isFinite(q) && q > 0) bots = Math.min(q, 100);
+    if (Number.isFinite(q) && q > 0) bots = Math.min(q, 128);
+    var s = parseFloat(params.get('speed'));
+    if (Number.isFinite(s) && s > 0) speed = Math.min(s, 4);
+    else {
+      var saved = parseFloat(localStorage.getItem('__mk48_speed'));
+      if (Number.isFinite(saved) && saved > 0) speed = Math.min(saved, 4);
+    }
   } catch (e) {
     /* ignore */
   }
+  window.__mk48Speed = speed;
 
   boot(bots);
 })();
